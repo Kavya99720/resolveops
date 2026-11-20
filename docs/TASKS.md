@@ -33,6 +33,7 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 
 ## M5 – Actions and safety
 - [ ] Action tools through the Gateway
+  - Note: write tools must run the ownership gate before POST /refunds/{id}/retry (the Commerce endpoint has no ownership check).
 - [ ] Approval requests, audit log, idempotency
 - [ ] Input guard and promise check
 - [ ] Agent API endpoints

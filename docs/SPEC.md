@@ -96,6 +96,8 @@ Money is always stored as integer paise, never floats. Two Postgres schemas for 
 ## 8. API design
 
 ### Commerce API (internal, requires X-API-Key header)
+The Commerce API is not customer-scoped; the agent tools enforce ownership.
+
 - GET /orders?customer_id=
 - GET /orders/{id}
 - GET /orders/{id}/shipments (with events)

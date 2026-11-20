@@ -33,6 +33,8 @@ Agent API (FastAPI) --------------> Free LLM providers (Groq, Gemini, Ollama)
 | React frontend | Customer chat and ops console | Product feel; deliberately thin |
 | Eval harness | Measures quality | Scenario benchmark with repeated runs; the evidence for every claim we make |
 
+The Commerce API is not customer-scoped; the agent tools enforce ownership.
+
 ## 3. Request flow (one customer message)
 1. Frontend sends the message to the Agent API with the session.
 2. The graph loads context and runs the input guard.

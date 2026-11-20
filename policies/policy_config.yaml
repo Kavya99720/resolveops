@@ -1,0 +1,18 @@
+# Action Gateway limits. Fictional store, fictional policy.
+# Money is integer paise (100 paise = 1 rupee). Windows are in days.
+
+# Auto-execute limits: above these, the Gateway returns NEEDS_APPROVAL.
+auto_limit_per_action_paise: 200000     # Rs 2,000 per action
+auto_limit_per_customer_paise: 500000   # Rs 5,000 per customer ...
+customer_window_days: 30                # ... within this many days
+
+# Delivered-but-not-received claims.
+not_received_window_days: 7             # claim must come within this many days of delivery
+prior_claims_window_days: 90            # look-back for earlier claims
+prior_claims_review_threshold: 1        # this many prior claims or more goes to human review
+
+# Duplicate charge: at least this many CAPTURED payments are needed.
+duplicate_charge_min_captured: 2
+
+# Note: customer_window_days and prior_claims_window_days are used by the tools
+# layer when it builds Evidence (the Gateway only receives the totals and counts).

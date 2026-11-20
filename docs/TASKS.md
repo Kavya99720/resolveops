@@ -16,9 +16,9 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [x] API key check and admin reset
 
 ## M2 – Action Gateway (no LLM yet)
-- [ ] policy_config.yaml with limits
-- [ ] Rules: ownership, limits, refund cap, COD unpaid, duplicate charge, not-received window, retry rules, idempotency
-- [ ] Unit tests for every rule
+- [x] policy_config.yaml with limits
+- [x] Rules: ownership, limits, refund cap, COD unpaid, duplicate charge, not-received window, retry rules, idempotency
+- [x] Unit tests for every rule
 
 ## M3 – Policy RAG
 - [ ] Write policy documents

@@ -1,0 +1,55 @@
+# Held-out retrieval queries: NOT used for tuning. Same format as queries.yaml.
+# A hit means ANY chunk id in `expected` is found.
+
+- id: h01
+  query: "How long does a card refund take to show in my account?"
+  expected:
+    - refund-timelines#how-long-a-refund-takes
+
+- id: h02
+  query: "Refund is marked processed but the money is not in my bank"
+  expected:
+    - refund-timelines#the-refund-has-not-arrived-yet
+    - refund-timelines#what-the-refund-statuses-mean
+
+- id: h03
+  query: "Can the support agent promise me my money will come back today?"
+  expected:
+    - approvals-and-limits#what-the-agent-may-promise
+    - refund-timelines#what-the-agent-can-and-cannot-say
+
+- id: h04
+  query: "Why was my request sent to a human for approval?"
+  expected:
+    - approvals-and-limits#when-a-human-must-approve
+
+- id: h05
+  query: "The app does not show my parcel as delivered but I am sure it is lost"
+  expected:
+    - delivered-not-received#if-tracking-does-not-show-delivered
+
+- id: h06
+  query: "My bank took the money two times for the same order"
+  expected:
+    - double-charge#what-counts-as-a-double-charge
+    - double-charge#how-much-is-refundable
+
+- id: h07
+  query: "The courier could not find my address and sent the parcel back"
+  expected:
+    - cod-and-rto#address-problems
+
+- id: h08
+  query: "The seller shipped part of my order later, should I wait?"
+  expected:
+    - partial-delivery#when-the-other-shipment-is-still-on-its-way
+
+- id: h09
+  query: "Can I get a replacement instead of money for the missing item?"
+  expected:
+    - partial-delivery#choosing-a-reshipment
+
+- id: h10
+  query: "I keep sending the same request again and again"
+  expected:
+    - approvals-and-limits#repeated-requests

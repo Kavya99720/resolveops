@@ -21,9 +21,9 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [x] Unit tests for every rule
 
 ## M3 – Policy RAG
-- [ ] Write policy documents
-- [ ] Chunking, FastEmbed embeddings, ChromaDB, BM25, rank fusion
-- [ ] Retrieval check on about 15 queries
+- [x] Write policy documents
+- [x] Chunking, FastEmbed embeddings, ChromaDB, BM25, rank fusion
+- [x] Retrieval check on about 15 queries
 
 ## M4 – Agent (read-only)
 - [ ] LLM provider factory (Groq, Gemini, Ollama) with retries and rate limiting

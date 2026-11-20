@@ -1,0 +1,26 @@
+services:
+  postgres:
+    # Pinned major version (not "latest") so upgrades are deliberate.
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      # Local dev only. Matches DATABASE_URL in .env.example.
+      POSTGRES_USER: returnpilot
+      POSTGRES_PASSWORD: returnpilot
+      POSTGRES_DB: returnpilot
+    ports:
+      # Host port 5433: a local Windows Postgres already uses 5432.
+      - "5433:5432"
+    volumes:
+      # Named volume: data survives restarts. (Postgres 18+ uses this path.)
+      - pgdata:/var/lib/postgresql
+      # Runs once, on first start with an empty volume.
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U returnpilot -d returnpilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

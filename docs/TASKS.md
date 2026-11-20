@@ -8,12 +8,12 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [x] Learning spike: one throwaway script that calls a free LLM with a tool and prints the tool call
 
 ## M1 – Commerce API and database
-- [ ] PostgreSQL via Docker compose
-- [ ] SQLAlchemy models and Alembic migration (commerce schema)
-- [ ] Seed data for the 5 scenarios
-- [ ] Read endpoints: orders, shipments, payments, refunds
-- [ ] Write endpoints: refunds (idempotency key), retry, reshipments, courier tickets
-- [ ] API key check and admin reset
+- [x] PostgreSQL via Docker compose
+- [x] SQLAlchemy models and Alembic migration (commerce schema)
+- [x] Seed data for the 5 scenarios
+- [x] Read endpoints: orders, shipments, payments, refunds
+- [x] Write endpoints: refunds (idempotency key), retry, reshipments, courier tickets
+- [x] API key check and admin reset
 
 ## M2 – Action Gateway (no LLM yet)
 - [ ] policy_config.yaml with limits

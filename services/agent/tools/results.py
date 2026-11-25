@@ -126,6 +126,20 @@ class LlmCallRecord:
     started_at: datetime
 
 
+@dataclass(frozen=True)
+class TurnSummary:
+    """One customer turn in numbers. It holds no message text."""
+
+    turn_id: str
+    session_id: str
+    ended_reason: str  # answered | clarify | step_cap | llm_cap | llm_down
+    llm_calls: int
+    tool_steps: int
+    tool_calls: int  # tool results produced (includes the code-run policy search)
+    latency_ms: int
+    started_at: datetime
+
+
 class Recorder(Protocol):
     """Anything that can store records (memory now; database and traces later)."""
 
@@ -137,6 +151,10 @@ class Recorder(Protocol):
         """Store one LLM call record."""
         ...
 
+    def record_turn(self, summary: TurnSummary) -> None:
+        """Store one turn summary."""
+        ...
+
 
 class ListRecorder:
     """Keeps records in lists in memory. Used in tests and for early development."""
@@ -144,6 +162,7 @@ class ListRecorder:
     def __init__(self) -> None:
         self.records: list[ToolCallRecord] = []
         self.llm_records: list[LlmCallRecord] = []
+        self.turn_records: list[TurnSummary] = []
 
     def record(self, record: ToolCallRecord) -> None:
         """Add a tool call record to the list."""
@@ -152,3 +171,7 @@ class ListRecorder:
     def record_llm(self, record: LlmCallRecord) -> None:
         """Add an LLM call record to the list."""
         self.llm_records.append(record)
+
+    def record_turn(self, summary: TurnSummary) -> None:
+        """Add a turn summary to the list."""
+        self.turn_records.append(summary)

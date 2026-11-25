@@ -94,20 +94,61 @@ class ToolResult:
         return json.dumps(self.view, ensure_ascii=False, separators=(",", ":"))
 
 
+class LlmStatus(StrEnum):
+    """How one LLM call ended."""
+
+    OK = "ok"
+    RATE_LIMITED = "rate_limited"  # 429 that did not clear, or waiting would take too long
+    UNAVAILABLE = "unavailable"  # 5xx, timeout or connection error that did not clear
+    MISCONFIGURED = "misconfigured"  # 401, 403, 404: key or model name is wrong
+    BAD_REQUEST = "bad_request"  # 400, 413, 422 and other rejected requests
+    BAD_RESPONSE = "bad_response"  # the answer was not a chat message
+    CAP_REACHED = "cap_reached"  # the per-turn LLM call cap was hit (no call was made)
+    DEADLINE = "deadline"  # the per-turn time budget ran out
+
+
+@dataclass(frozen=True)
+class LlmCallRecord:
+    """One LLM call (all retries of it together), for the audit log and traces.
+
+    It holds no prompt text, no answer text, no headers and no key.
+    """
+
+    node: str  # which graph step made the call, for example "investigate"
+    model: str
+    status: LlmStatus
+    internal_reason: str | None  # short fixed reason such as "http_429"; never shown to the model
+    attempts: int  # HTTP attempts made (1 means no retry)
+    latency_ms: int  # total time including waits between retries
+    input_tokens: int | None
+    output_tokens: int | None
+    session_id: str
+    started_at: datetime
+
+
 class Recorder(Protocol):
-    """Anything that can store tool call records (memory now; database and traces later)."""
+    """Anything that can store records (memory now; database and traces later)."""
 
     def record(self, record: ToolCallRecord) -> None:
-        """Store one record."""
+        """Store one tool call record."""
+        ...
+
+    def record_llm(self, record: LlmCallRecord) -> None:
+        """Store one LLM call record."""
         ...
 
 
 class ListRecorder:
-    """Keeps records in a list in memory. Used in tests and for early development."""
+    """Keeps records in lists in memory. Used in tests and for early development."""
 
     def __init__(self) -> None:
         self.records: list[ToolCallRecord] = []
+        self.llm_records: list[LlmCallRecord] = []
 
     def record(self, record: ToolCallRecord) -> None:
-        """Add a record to the list."""
+        """Add a tool call record to the list."""
         self.records.append(record)
+
+    def record_llm(self, record: LlmCallRecord) -> None:
+        """Add an LLM call record to the list."""
+        self.llm_records.append(record)

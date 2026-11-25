@@ -26,6 +26,58 @@ class AgentSettings:
     retry_backoff_s: float = 0.3  # wait before the first retry; doubles each retry
 
 
+DEFAULT_REQUESTS_PER_MINUTE = 20  # placeholder until the real Groq free-tier number is set
+
+
+@dataclass(frozen=True)
+class LlmSettings:
+    """Settings for the LLM (Groq) wrapper: model, rate limit, retries and per-turn caps."""
+
+    model: str
+    api_key: str = field(repr=False)  # secret: hidden from repr() and str()
+    requests_per_minute: int = DEFAULT_REQUESTS_PER_MINUTE
+    max_llm_calls: int = 8  # LLM calls allowed in one customer turn
+    max_tool_steps: int = 6  # tool-call steps allowed in one customer turn
+    turn_deadline_s: float = 60.0  # wall-clock budget for one customer turn
+    request_timeout_s: float = 20.0  # timeout of one Groq request
+    max_retries: int = 2  # extra tries after a 429, 5xx, timeout or connection error
+    retry_backoff_s: float = 1.0  # wait before the first retry; doubles each retry
+    retry_max_wait_s: float = 20.0  # never wait longer than this for one retry
+
+    def __post_init__(self) -> None:
+        """Reject values that would break the limiter or the caps."""
+        if not self.model:
+            raise ValueError("model must not be empty")
+        if self.requests_per_minute < 1 or self.max_llm_calls < 1 or self.max_tool_steps < 1:
+            raise ValueError("limits must be at least 1")
+        if self.turn_deadline_s <= 0 or self.request_timeout_s <= 0:
+            raise ValueError("timeouts must be positive")
+        if self.max_retries < 0 or self.retry_backoff_s < 0 or self.retry_max_wait_s < 0:
+            raise ValueError("retry settings must not be negative")
+
+
+def load_llm_settings() -> LlmSettings:
+    """Read the LLM settings from the environment.
+
+    Needs GROQ_API_KEY and GROQ_MODEL. GROQ_REQUESTS_PER_MINUTE is optional.
+    Raises RuntimeError (never printing a value) when something is missing or invalid.
+    """
+    load_dotenv()
+    api_key = os.getenv("GROQ_API_KEY", "")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY is not set (see .env.example).")
+    model = os.getenv("GROQ_MODEL", "").strip()
+    if not model:
+        raise RuntimeError("GROQ_MODEL is not set (see .env.example).")
+    raw_rpm = os.getenv("GROQ_REQUESTS_PER_MINUTE", "").strip()
+    rpm = DEFAULT_REQUESTS_PER_MINUTE
+    if raw_rpm:
+        if not raw_rpm.isdigit() or int(raw_rpm) < 1:
+            raise RuntimeError("GROQ_REQUESTS_PER_MINUTE must be a positive whole number.")
+        rpm = int(raw_rpm)
+    return LlmSettings(model=model, api_key=api_key, requests_per_minute=rpm)
+
+
 def load_settings() -> AgentSettings:
     """Read the settings from the environment.
 

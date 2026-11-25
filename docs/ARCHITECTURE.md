@@ -35,6 +35,9 @@ Agent API (FastAPI) --------------> Free LLM providers (Groq, Gemini, Ollama)
 
 The Commerce API is not customer-scoped; the agent tools enforce ownership.
 
+### Detector (planned, M7b)
+Not built. An injection and abuse detector would sit inside the Agent API at two screening points: (1) the customer message, in `load_context` / `input_guard`, and (2) tool text such as courier notes, before the model reads it. It is an extra signal only: a flag can make the system ignore the text, warn the model, or route the case to human approval. It never authorises anything; the Action Gateway stays the only authority. See SPEC section 11.
+
 ## 3. Request flow (one customer message)
 1. Frontend sends the message to the Agent API with the session.
 2. The graph loads context and runs the input guard.

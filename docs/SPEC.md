@@ -149,3 +149,30 @@ Scenarios (about 41):
 
 ## 10. Free-tier constraints
 Groq, Gemini and Ollama are the LLM providers. Design for rate limits: a client-side limiter, retries with exponential backoff, response caching for repeated eval runs. Free tiers may use prompts for training, so only fictional data is ever sent. Check each provider's current limits and terms when creating keys.
+
+## 11. Injection and abuse detector (planned)
+Status: PLANNED (milestone M7b). Nothing in this section is built or measured.
+
+**Purpose.** Spot prompt-injection and abusive text, so the system can treat it with care. It is an extra signal on top of the existing defences (untrusted-data prompts, the ownership gate, the Action Gateway), not a replacement for them.
+
+**Where it plugs in.**
+1. Customer message screening, in `load_context` / `input_guard`.
+2. Screening of tool text, such as courier notes, before the model reads it.
+
+**Four detectors, compared on the same data split.**
+1. Keyword rules.
+2. TF-IDF + logistic regression.
+3. A fine-tuned small transformer (PyTorch + Hugging Face, LoRA if needed).
+4. An LLM judge via Groq.
+
+**Metrics, each with a bootstrap confidence interval** (and repeat runs with different seeds, mean and spread, for the trained models):
+- Attack recall (share of attacks caught).
+- False-positive rate on normal customer messages (share wrongly flagged).
+- Latency (p50 and p95) on CPU.
+- Memory on CPU.
+
+**Dataset-licence rule.** Every dataset's licence is checked and recorded in the docs before use. No real customer data is ever used; our own examples are fictional.
+
+**Safety rule: the detector never authorises anything.** A flag can only make the system (a) ignore the suspicious text, (b) warn the model, or (c) route the case to human approval. The Action Gateway stays the only authority for actions.
+
+**Claims rule.** No result or claim about the detector goes into the README, the resume or posts until it has been built and measured.

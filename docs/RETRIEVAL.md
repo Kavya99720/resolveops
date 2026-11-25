@@ -37,6 +37,7 @@ Hybrid stays available (`mode="hybrid"`) so we can try it again later.
 - The query sets are small and were written by one person.
 - The gap between vector-only and hybrid in the top 4 is 2 queries. That could easily be luck.
 - BM25 may matter more on a larger corpus, or with exact codes (order ids, error codes, RRNs) that meaning-based search handles badly.
+- Planned: add bootstrap confidence intervals to these results (see M7b).
 
 ## How to reproduce
 From the project root, with the virtual environment active:

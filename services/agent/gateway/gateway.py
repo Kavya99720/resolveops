@@ -25,6 +25,7 @@ from .rules import (
     check_customer_limit,
     check_duplicate_charge,
     check_escalation,
+    check_gps_mismatch,
     check_idempotency,
     check_not_received_window,
     check_otp_verified,
@@ -35,6 +36,7 @@ from .rules import (
     check_refund_cap,
     check_request_valid,
     check_retry_rules,
+    check_returned_to_origin,
     require_aware,
 )
 
@@ -46,6 +48,7 @@ DENY_RULES: dict[ActionType, tuple[Rule, ...]] = {
         check_duplicate_charge,
         check_not_received_window,
         check_partial_delivery,
+        check_returned_to_origin,
     ),
     ActionType.RETRY_FAILED_REFUND: (check_retry_rules, check_refund_cap, check_cod_unpaid),
     ActionType.REQUEST_RESHIPMENT: (check_not_received_window, check_partial_delivery),
@@ -57,6 +60,7 @@ DENY_RULES: dict[ActionType, tuple[Rule, ...]] = {
 APPROVAL_RULES: dict[ActionType, tuple[Rule, ...]] = {
     ActionType.REQUEST_REFUND: (
         check_otp_verified,
+        check_gps_mismatch,
         check_prior_claims,
         check_action_limit,
         check_customer_limit,
@@ -65,6 +69,7 @@ APPROVAL_RULES: dict[ActionType, tuple[Rule, ...]] = {
     ActionType.RETRY_FAILED_REFUND: (check_action_limit, check_customer_limit),
     ActionType.REQUEST_RESHIPMENT: (
         check_otp_verified,
+        check_gps_mismatch,
         check_prior_claims,
         check_action_limit,
         check_customer_limit,

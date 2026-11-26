@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 from .models import (
     ORDER_PARTIALLY_DELIVERED,
+    ORDER_RTO,
     PAYMENT_METHOD_COD,
     SHIPMENT_DELIVERED,
     ActionRequest,
@@ -46,6 +47,7 @@ REASONS_WITH_OWN_RULE = frozenset(
         RequestReason.NOT_RECEIVED,
         RequestReason.DUPLICATE_CHARGE,
         RequestReason.PARTIAL_DELIVERY,
+        RequestReason.RETURNED_TO_ORIGIN,  # refunds only; see check_reason_has_rule
     }
 )
 
@@ -237,6 +239,23 @@ def check_partial_delivery(
     return PASS
 
 
+def check_returned_to_origin(
+    request: ActionRequest, evidence: Evidence, config: PolicyConfig, now: datetime
+) -> Reasons:
+    """Rule 7c (DENY, only for reason RETURNED_TO_ORIGIN): the order must be RTO.
+
+    Reason: NOT_RETURNED_TO_ORIGIN. The other conditions already have their own rules:
+    the amount cannot exceed what was captured (refund cap), and a COD order with
+    nothing captured is denied by the COD-unpaid rule.
+    """
+    order = evidence.order
+    if request.reason != RequestReason.RETURNED_TO_ORIGIN or order is None:
+        return PASS
+    if order.status != ORDER_RTO:
+        return (ReasonCode.NOT_RETURNED_TO_ORIGIN,)
+    return PASS
+
+
 def check_retry_rules(
     request: ActionRequest, evidence: Evidence, config: PolicyConfig, now: datetime
 ) -> Reasons:
@@ -271,6 +290,27 @@ def check_otp_verified(
     delivered = _delivered_event(evidence)
     if delivered is not None and delivered.otp_verified:
         return (ReasonCode.OTP_VERIFIED_DELIVERY,)
+    return PASS
+
+
+def check_gps_mismatch(
+    request: ActionRequest, evidence: Evidence, config: PolicyConfig, now: datetime
+) -> Reasons:
+    """Rule 9b (NEEDS_APPROVAL, only for reason NOT_RECEIVED): delivered far from the address.
+
+    Reason: GPS_MISMATCH when the latest DELIVERED event's gps_mismatch_m is strictly
+    above gps_mismatch_review_m. Exactly at the threshold, or no GPS value, passes.
+    This rule only adds a review reason, so it can never lead to EXECUTE.
+    """
+    if request.reason != RequestReason.NOT_RECEIVED:
+        return PASS
+    delivered = _delivered_event(evidence)
+    if (
+        delivered is not None
+        and delivered.gps_mismatch_m is not None
+        and delivered.gps_mismatch_m > config.gps_mismatch_review_m
+    ):
+        return (ReasonCode.GPS_MISMATCH,)
     return PASS
 
 
@@ -318,8 +358,13 @@ def check_reason_has_rule(
 ) -> Reasons:
     """Rule 13 (NEEDS_APPROVAL): a reason with no eligibility rule goes to a human.
 
-    Reason: REASON_NEEDS_REVIEW.
+    Reason: REASON_NEEDS_REVIEW. RETURNED_TO_ORIGIN only has a rule for refunds, so on
+    any other action (a reshipment) it also goes to a human.
     """
+    if request.reason == RequestReason.RETURNED_TO_ORIGIN:
+        if request.action_type == ActionType.REQUEST_REFUND:
+            return PASS
+        return (ReasonCode.REASON_NEEDS_REVIEW,)
     if request.reason in REASONS_WITH_OWN_RULE:
         return PASS
     return (ReasonCode.REASON_NEEDS_REVIEW,)

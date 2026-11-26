@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
 
@@ -15,9 +16,12 @@ from services.agent.gateway.models import (
     Evidence,
     EventType,
     GatewayDecision,
+    HARD_DENY_REASONS,
+    REVIEW_ONLY_REASONS,
     ReasonCode as R,
     RefundStatus,
     RequestReason,
+    is_waivable,
 )
 
 # Same values as in conftest.py (conftest holds the builders; keep these in sync).
@@ -131,12 +135,33 @@ class TestIdempotency:
             {"action_type": ActionType.REQUEST_RESHIPMENT},
             {"reason": RequestReason.OTHER},
             {"amount_paise": 1},
+            {"refund_id": 5},
         ],
     )
     def test_key_changes_with_each_part(self, build, change):
         assert build.request(**change).idempotency_key() != (
             build.request().idempotency_key()
         )
+
+    def test_retries_of_different_refunds_have_different_keys(self, build):
+        request, _ = build.retry_case()  # refund 5
+        assert replace(request, refund_id=6).idempotency_key() != request.idempotency_key()
+        assert replace(request, refund_id=5).idempotency_key() == request.idempotency_key()
+
+    def test_key_is_a_hash_of_the_parts_with_an_empty_refund_id(self, build):
+        request = build.request()
+        assert request.refund_id is None
+        raw = "DM-10001|REQUEST_REFUND|NOT_RECEIVED|149900|"  # empty value at the end
+        assert request.idempotency_key() == hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        with_refund = replace(request, refund_id=5)
+        assert with_refund.idempotency_key() == hashlib.sha256((raw + "5").encode()).hexdigest()
+
+    def test_repeat_of_a_retry_is_a_duplicate_but_another_refund_is_not(self, build):
+        request, evidence = build.retry_case()
+        evidence = replace(evidence, existing_idempotency_keys=frozenset({request.idempotency_key()}))
+        assert build.run(request, evidence).reason_codes == (R.DUPLICATE_ACTION,)
+        other = replace(request, refund_id=6)  # a different refund is not blocked by that key
+        assert R.DUPLICATE_ACTION not in build.run(other, evidence).reason_codes
 
 
 # ---------- Stage 2: hard-deny rules ----------
@@ -329,6 +354,75 @@ class TestRetryRules:
         }
 
 
+class TestReturnedToOrigin:
+    """Rule 7c: a prepaid order the courier brought back (NOT_RETURNED_TO_ORIGIN)."""
+
+    def test_prepaid_rto_refund_within_limit_executes(self, build):
+        d = build.run(*build.rto_case())
+        assert (d.decision, d.reason_codes) == (D.EXECUTE, (R.OK,))
+
+    def test_prepaid_rto_over_action_limit_needs_approval(self, build):
+        request, evidence = build.rto_case(
+            order=build.order(id="DM-90002", status="RTO", total_paise=300000),
+            payments=(build.payment(amount_paise=300000),),
+        )
+        d = build.run(replace(request, amount_paise=300000), evidence)
+        assert (d.decision, d.reason_codes) == (D.NEEDS_APPROVAL, (R.OVER_ACTION_LIMIT,))
+
+    def test_non_rto_order_denied(self, build):
+        request, evidence = build.rto_case(
+            order=build.order(id="DM-90002", status="DELIVERED")
+        )
+        d = build.run(request, evidence)
+        assert (d.decision, d.reason_codes) == (D.DENY, (R.NOT_RETURNED_TO_ORIGIN,))
+
+    def test_cod_rto_still_denied_as_unpaid(self, build):
+        request, evidence = build.rto_case(
+            order=build.order(id="DM-90002", status="RTO", payment_method="COD"),
+            payments=(),
+        )
+        d = build.run(request, evidence)
+        assert d.decision == D.DENY
+        assert R.COD_NOT_PAID in d.reason_codes
+
+    def test_rto_with_nothing_captured_denied(self, build):
+        request, evidence = build.rto_case(
+            payments=(build.payment(status="AUTHORIZED"),),
+        )
+        d = build.run(request, evidence)
+        assert (d.decision, R.REFUND_EXCEEDS_CAPTURED in d.reason_codes) == (D.DENY, True)
+
+    def test_rto_refund_over_captured_denied(self, build):
+        request, evidence = build.rto_case()
+        d = build.run(replace(request, amount_paise=149901), evidence)
+        assert (d.decision, d.reason_codes) == (D.DENY, (R.REFUND_EXCEEDS_CAPTURED,))
+
+    def test_rto_other_customers_order_not_found(self, build):
+        request, evidence = build.rto_case(
+            order=build.order(id="DM-90002", status="RTO", customer_id=OTHER_CUSTOMER_ID)
+        )
+        d = build.run(request, evidence)
+        assert (d.decision, d.reason_codes) == (D.DENY, (R.ORDER_NOT_FOUND,))
+
+    def test_rto_rule_ignored_for_other_reasons(self, build):
+        d = build.run(*build.case_10001())  # NOT_RECEIVED on a delivered order
+        assert R.NOT_RETURNED_TO_ORIGIN not in d.reason_codes
+
+    def test_rto_reshipment_always_goes_to_a_human(self, build):
+        # The RTO rule is refund-only, so a reshipment with this reason is reviewed.
+        request, evidence = build.rto_case()
+        d = build.run(replace(request, action_type=ActionType.REQUEST_RESHIPMENT), evidence)
+        assert (d.decision, d.reason_codes) == (D.NEEDS_APPROVAL, (R.REASON_NEEDS_REVIEW,))
+
+    def test_rto_reshipment_for_cod_order_is_never_executed(self, build):
+        request, evidence = build.rto_case(
+            order=build.order(id="DM-90002", status="RTO", payment_method="COD"),
+            payments=(),
+        )
+        d = build.run(replace(request, action_type=ActionType.REQUEST_RESHIPMENT), evidence)
+        assert d.decision != D.EXECUTE
+
+
 # ---------- Stage 3: needs-approval rules ----------
 
 
@@ -410,6 +504,100 @@ class TestOtpAndPriorClaims:
             R.PRIOR_CLAIMS,
             R.OVER_ACTION_LIMIT,
         }
+
+
+class TestGpsMismatch:
+    """Rule 9b: a DELIVERED event far from the address needs a human (GPS_MISMATCH)."""
+
+    def test_above_threshold_needs_approval(self, build):
+        events = (build.event(gps_mismatch_m=501),)
+        d = build.run(*build.case_10001(shipment_events=events))
+        assert (d.decision, d.reason_codes) == (D.NEEDS_APPROVAL, (R.GPS_MISMATCH,))
+
+    @pytest.mark.parametrize("gps", [None, 0, 499, 500])
+    def test_at_or_below_threshold_passes(self, build, gps):
+        events = (build.event(gps_mismatch_m=gps),)
+        d = build.run(*build.case_10001(shipment_events=events))
+        assert (d.decision, d.reason_codes) == (D.EXECUTE, (R.OK,))
+
+    @pytest.mark.parametrize("gps", [501, 1000, 10**6])
+    def test_far_mismatch_never_executes(self, build, gps):
+        events = (build.event(gps_mismatch_m=gps),)
+        d = build.run(*build.case_10001(shipment_events=events))
+        assert d.decision != D.EXECUTE
+
+    def test_threshold_comes_from_the_config(self, build):
+        request, evidence = build.case_10001(shipment_events=(build.event(gps_mismatch_m=150),))
+        strict = replace(build.cfg, gps_mismatch_review_m=100)
+        assert evaluate(request, evidence, strict, NOW).reason_codes == (R.GPS_MISMATCH,)
+        assert evaluate(request, evidence, build.cfg, NOW).decision == D.EXECUTE
+
+    def test_applies_to_reshipments_too(self, build):
+        request, evidence = build.case_10001(shipment_events=(build.event(gps_mismatch_m=900),))
+        d = build.run(replace(request, action_type=ActionType.REQUEST_RESHIPMENT), evidence)
+        assert (d.decision, d.reason_codes) == (D.NEEDS_APPROVAL, (R.GPS_MISMATCH,))
+
+    def test_uses_the_latest_delivered_event(self, build):
+        events = (
+            build.event(at=NOW - timedelta(days=5), gps_mismatch_m=900),
+            build.event(at=NOW - timedelta(days=2), gps_mismatch_m=10),
+        )
+        d = build.run(*build.case_10001(shipment_events=events))
+        assert d.decision == D.EXECUTE
+
+    def test_ignored_for_other_reasons(self, build):
+        events = (build.event(gps_mismatch_m=900),)
+        d = build.run(*build.case_10007(shipment_events=events))
+        assert d.decision == D.EXECUTE
+
+    def test_deny_still_beats_gps(self, build):
+        events = (build.event(at=NOW - timedelta(days=30), gps_mismatch_m=900),)
+        d = build.run(*build.case_10001(shipment_events=events))
+        assert (d.decision, d.reason_codes) == (D.DENY, (R.CLAIM_WINDOW_EXPIRED,))
+
+    def test_collected_with_other_review_reasons(self, build):
+        events = (build.event(otp_verified=True, gps_mismatch_m=900),)
+        d = build.run(*build.case_10001(shipment_events=events))
+        assert set(d.reason_codes) == {R.OTP_VERIFIED_DELIVERY, R.GPS_MISMATCH}
+
+
+class TestWaivableReasons:
+    """Hard-deny reasons can never be waived by a person; review-only reasons can."""
+
+    def test_deny_decisions_are_never_waivable(self, build):
+        request, evidence = build.case_10009()  # COD, nothing paid
+        d = build.run(request, evidence)
+        assert d.decision == D.DENY and not is_waivable(d.reason_codes)
+
+    def test_needs_approval_decisions_are_waivable(self, build):
+        d = build.run(*build.case_10002())  # over the action limit
+        assert d.decision == D.NEEDS_APPROVAL and is_waivable(d.reason_codes)
+
+    def test_one_hard_reason_makes_the_whole_set_unwaivable(self):
+        assert not is_waivable([R.OVER_ACTION_LIMIT, R.REFUND_EXCEEDS_CAPTURED])
+        assert is_waivable([R.OVER_ACTION_LIMIT, R.GPS_MISMATCH])
+        assert is_waivable([])
+
+    def test_ownership_duplicate_window_and_cap_are_hard(self):
+        for reason in (
+            R.ORDER_NOT_FOUND,
+            R.DUPLICATE_ACTION,
+            R.CLAIM_WINDOW_EXPIRED,
+            R.REFUND_EXCEEDS_CAPTURED,
+            R.COD_NOT_PAID,
+        ):
+            assert reason in HARD_DENY_REASONS
+
+    def test_otp_prior_claims_limits_gps_escalation_are_review_only(self):
+        for reason in (
+            R.OTP_VERIFIED_DELIVERY,
+            R.PRIOR_CLAIMS,
+            R.OVER_ACTION_LIMIT,
+            R.OVER_CUSTOMER_LIMIT_30D,
+            R.GPS_MISMATCH,
+            R.AGENT_ESCALATION,
+        ):
+            assert reason in REVIEW_ONLY_REASONS
 
 
 class TestReasonNeedsReview:

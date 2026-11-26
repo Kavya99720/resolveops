@@ -212,6 +212,23 @@ class Builders:
         evidence = self.evidence(**{**values, **evidence_changes})
         return request, evidence
 
+    def rto_case(self, **evidence_changes: Any) -> tuple[ActionRequest, Evidence]:
+        """Invented prepaid RTO order DM-90002: UPI, Rs 1,499 paid, status RTO.
+
+        The request asks for the whole Rs 1,499 back with reason RETURNED_TO_ORIGIN.
+        """
+        request = self.request(
+            order_id="DM-90002",
+            amount_paise=149900,
+            reason=RequestReason.RETURNED_TO_ORIGIN,
+        )
+        values: dict[str, Any] = {
+            "order": self.order(id="DM-90002", status="RTO"),
+            "payments": (self.payment(),),
+            "shipment_events": (),
+        }
+        return request, self.evidence(**{**values, **evidence_changes})
+
     def retry_case(
         self, refund_status: str = RefundStatus.FAILED, **evidence_changes: Any
     ) -> tuple[ActionRequest, Evidence]:
@@ -248,6 +265,7 @@ def cfg() -> PolicyConfig:
         prior_claims_window_days=90,
         prior_claims_review_threshold=1,
         duplicate_charge_min_captured=2,
+        gps_mismatch_review_m=500,
     )
 
 

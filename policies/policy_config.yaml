@@ -14,5 +14,10 @@ prior_claims_review_threshold: 1        # this many prior claims or more goes to
 # Duplicate charge: at least this many CAPTURED payments are needed.
 duplicate_charge_min_captured: 2
 
+# GPS check for delivered-but-not-received claims: if the DELIVERED event's GPS was
+# further than this many metres from the customer's address, a human reviews the claim
+# (the Gateway never auto-executes it). Exactly this distance still passes.
+gps_mismatch_review_m: 500
+
 # Note: customer_window_days and prior_claims_window_days are used by the tools
 # layer when it builds Evidence (the Gateway only receives the totals and counts).

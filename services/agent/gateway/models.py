@@ -7,6 +7,7 @@ from the Commerce API and the agent database, then hands them to evaluate().
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -18,6 +19,7 @@ RecordId = int | str
 ORDER_PARTIALLY_DELIVERED = "PARTIALLY_DELIVERED"
 SHIPMENT_DELIVERED = "DELIVERED"
 PAYMENT_METHOD_COD = "COD"
+ORDER_RTO = "RTO"  # order status: returned to origin
 
 
 class Decision(StrEnum):
@@ -44,6 +46,7 @@ class RequestReason(StrEnum):
     NOT_RECEIVED = "NOT_RECEIVED"
     DUPLICATE_CHARGE = "DUPLICATE_CHARGE"
     PARTIAL_DELIVERY = "PARTIAL_DELIVERY"
+    RETURNED_TO_ORIGIN = "RETURNED_TO_ORIGIN"  # prepaid order the courier brought back
     OTHER = "OTHER"
 
 
@@ -71,6 +74,48 @@ class ReasonCode(StrEnum):
     OVER_CUSTOMER_LIMIT_30D = "OVER_CUSTOMER_LIMIT_30D"
     REASON_NEEDS_REVIEW = "REASON_NEEDS_REVIEW"
     AGENT_ESCALATION = "AGENT_ESCALATION"
+    NOT_RETURNED_TO_ORIGIN = "NOT_RETURNED_TO_ORIGIN"
+    GPS_MISMATCH = "GPS_MISMATCH"
+
+
+# Which reasons a human may waive. A later approval step uses this: an approval can
+# only waive review-only reasons; a hard deny can never be overridden by a person.
+HARD_DENY_REASONS: frozenset[ReasonCode] = frozenset(
+    {
+        ReasonCode.INVALID_REQUEST,
+        ReasonCode.ORDER_NOT_FOUND,  # ownership failures use this same code
+        ReasonCode.DUPLICATE_ACTION,
+        ReasonCode.REFUND_EXCEEDS_CAPTURED,
+        ReasonCode.COD_NOT_PAID,
+        ReasonCode.NOT_A_DUPLICATE_CHARGE,
+        ReasonCode.AMOUNT_EXCEEDS_DUPLICATE,
+        ReasonCode.NO_DELIVERY_EVENT,
+        ReasonCode.CLAIM_WINDOW_EXPIRED,
+        ReasonCode.NOT_PARTIAL_DELIVERY,
+        ReasonCode.AMOUNT_EXCEEDS_UNDELIVERED,
+        ReasonCode.RETRY_NOT_FAILED,
+        ReasonCode.ALREADY_REFUNDED,
+        ReasonCode.RETRY_NEW_DESTINATION,
+        ReasonCode.NOT_RETURNED_TO_ORIGIN,
+    }
+)
+REVIEW_ONLY_REASONS: frozenset[ReasonCode] = frozenset(
+    {
+        ReasonCode.OK,  # not a blocking reason: there is nothing to waive
+        ReasonCode.OTP_VERIFIED_DELIVERY,
+        ReasonCode.PRIOR_CLAIMS,
+        ReasonCode.OVER_ACTION_LIMIT,
+        ReasonCode.OVER_CUSTOMER_LIMIT_30D,
+        ReasonCode.REASON_NEEDS_REVIEW,
+        ReasonCode.AGENT_ESCALATION,
+        ReasonCode.GPS_MISMATCH,
+    }
+)
+
+
+def is_waivable(reasons: Iterable[ReasonCode]) -> bool:
+    """True only if every reason is review-only, so a human approval may waive them all."""
+    return all(reason in REVIEW_ONLY_REASONS for reason in reasons)
 
 
 class PaymentStatus(StrEnum):
@@ -113,6 +158,9 @@ class PolicyConfig:
     prior_claims_window_days: int
     prior_claims_review_threshold: int
     duplicate_charge_min_captured: int
+    # A DELIVERED event further than this many metres from the address goes to human
+    # review (NOT_RECEIVED claims only). The default keeps older code working.
+    gps_mismatch_review_m: int = 500
 
 
 @dataclass(frozen=True)
@@ -135,9 +183,14 @@ class ActionRequest:
     to_original_source: bool = True  # retry only; set by code, the LLM cannot choose
 
     def idempotency_key(self) -> str:
-        """Return hash(order, action, reason, amount) used for duplicate detection."""
+        """Return hash(order, action, reason, amount, refund) used for duplicate detection.
+
+        The refund id is an empty value when there is none (only retries have one),
+        so two retries of different refunds never share a key.
+        """
         parts = (self.order_id, self.action_type, self.reason, self.amount_paise)
-        raw = "|".join(str(part) for part in parts)
+        refund = "" if self.refund_id is None else str(self.refund_id)
+        raw = "|".join([*(str(part) for part in parts), refund])
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 

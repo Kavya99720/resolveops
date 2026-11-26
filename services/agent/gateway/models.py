@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import NamedTuple
 
 # Ids of payments, refunds and customers (type depends on the database).
 RecordId = int | str
@@ -76,6 +77,7 @@ class ReasonCode(StrEnum):
     AGENT_ESCALATION = "AGENT_ESCALATION"
     NOT_RETURNED_TO_ORIGIN = "NOT_RETURNED_TO_ORIGIN"
     GPS_MISMATCH = "GPS_MISMATCH"
+    REMEDY_ALREADY_EXISTS = "REMEDY_ALREADY_EXISTS"
 
 
 # Which reasons a human may waive. A later approval step uses this: an approval can
@@ -97,6 +99,7 @@ HARD_DENY_REASONS: frozenset[ReasonCode] = frozenset(
         ReasonCode.ALREADY_REFUNDED,
         ReasonCode.RETRY_NEW_DESTINATION,
         ReasonCode.NOT_RETURNED_TO_ORIGIN,
+        ReasonCode.REMEDY_ALREADY_EXISTS,
     }
 )
 REVIEW_ONLY_REASONS: frozenset[ReasonCode] = frozenset(
@@ -245,12 +248,20 @@ class ShipmentEventFacts:
     gps_mismatch_m: int | None = None
 
 
+class ActiveRemedy(NamedTuple):
+    """An earlier refund or reshipment on the order that is still active."""
+
+    action_type: str
+    reason: str | None
+
+
 @dataclass(frozen=True)
 class Evidence:
     """Everything the Gateway may look at. Plain data, filled in by the tools layer.
 
-    existing_idempotency_keys holds only keys of actions that are EXECUTED or
-    PENDING_APPROVAL (not denied ones).
+    existing_idempotency_keys holds keys of active actions (PENDING_APPROVAL, APPROVED,
+    EXECUTING, EXECUTED), not denied, rejected or failed ones. active_remedies lists the
+    active refunds and reshipments on this order (never the request being checked).
     """
 
     session_customer_id: RecordId
@@ -262,6 +273,7 @@ class Evidence:
     auto_executed_refund_total_30d_paise: int = 0
     prior_not_received_claims_90d: int = 0
     existing_idempotency_keys: frozenset[str] = frozenset()
+    active_remedies: tuple[ActiveRemedy, ...] = ()
 
 
 @dataclass(frozen=True)

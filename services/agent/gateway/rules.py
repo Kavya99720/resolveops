@@ -256,6 +256,32 @@ def check_returned_to_origin(
     return PASS
 
 
+def check_remedy_exists(
+    request: ActionRequest, evidence: Evidence, config: PolicyConfig, now: datetime
+) -> Reasons:
+    """Rule 7d (DENY, refunds and reshipments): one remedy per order and reason.
+
+    Reason: REMEDY_ALREADY_EXISTS when an active refund or reshipment on this order has
+    the same reason. A different reason is not blocked. Denied, rejected and failed
+    requests are never in active_remedies, so they do not block.
+    """
+    if any(remedy.reason == request.reason for remedy in evidence.active_remedies):
+        return (ReasonCode.REMEDY_ALREADY_EXISTS,)
+    return PASS
+
+
+def check_reshipment_reason(
+    request: ActionRequest, evidence: Evidence, config: PolicyConfig, now: datetime
+) -> Reasons:
+    """Rule 7e (DENY, reshipments): a double charge has no goods to send again.
+
+    Reason: INVALID_REQUEST for REQUEST_RESHIPMENT with reason DUPLICATE_CHARGE.
+    """
+    if request.reason == RequestReason.DUPLICATE_CHARGE:
+        return (ReasonCode.INVALID_REQUEST,)
+    return PASS
+
+
 def check_retry_rules(
     request: ActionRequest, evidence: Evidence, config: PolicyConfig, now: datetime
 ) -> Reasons:

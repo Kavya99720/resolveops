@@ -25,6 +25,7 @@ from services.agent.db.models import (
 )
 from services.agent.gateway.models import (
     ActionRequest,
+    ActiveRemedy,
     ActionType,
     Decision,
     GatewayDecision,
@@ -179,6 +180,28 @@ def _without(stmt, exclude_action_id: int | None):
     if exclude_action_id is None:
         return stmt
     return stmt.where(ActionRequestRecord.id != exclude_action_id)
+
+
+def active_remedies_for_order(
+    session: Session, order_id: str, exclude_action_id: int | None = None
+) -> tuple[ActiveRemedy, ...]:
+    """Active refunds and reshipments on this order (Evidence.active_remedies).
+
+    Active means PENDING_APPROVAL, APPROVED, EXECUTING or EXECUTED. Retries, tickets and
+    escalations are not remedies. exclude_action_id leaves one request out, so a request
+    being re-checked does not block itself.
+    """
+    stmt = (
+        select(ActionRequestRecord.action_type, ActionRequestRecord.reason)
+        .where(
+            ActionRequestRecord.order_id == order_id,
+            ActionRequestRecord.action_type.in_(_CLAIM_ACTION_TYPES),
+            ActionRequestRecord.status.in_(ACTIVE_STATUSES),
+        )
+        .order_by(ActionRequestRecord.id)
+    )
+    stmt = _without(stmt, exclude_action_id)
+    return tuple(ActiveRemedy(str(a), r) for a, r in session.execute(stmt))
 
 
 def auto_executed_total_30d(

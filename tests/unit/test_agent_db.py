@@ -180,6 +180,54 @@ def test_active_keys_for_order(session):
     assert repo.active_keys_for_order(session, "DM-10001") == {live.idempotency_key}
 
 
+def _reship(order_id: str = "DM-10001", **changes) -> ActionRequest:
+    return refund(order_id, action_type=ActionType.REQUEST_RESHIPMENT, **changes)
+
+
+def test_active_remedies_lists_active_refunds_and_reshipments(session):
+    add(session, refund(), Decision.NEEDS_APPROVAL)
+    add(session, _reship(reason=RequestReason.OTHER))
+    assert repo.active_remedies_for_order(session, "DM-10001") == (
+        ("REQUEST_REFUND", "NOT_RECEIVED"),
+        ("REQUEST_RESHIPMENT", "OTHER"),
+    )
+
+
+def test_active_remedies_include_executed_and_approved(session):
+    executed(session, refund())
+    approved = add(session, _reship(reason=RequestReason.OTHER), Decision.NEEDS_APPROVAL)
+    repo.set_status(session, approved, ActionStatus.APPROVED, NOW)
+    assert len(repo.active_remedies_for_order(session, "DM-10001")) == 2
+
+
+@pytest.mark.parametrize("make_first", [_make_denied, _make_rejected, _make_failed])
+def test_active_remedies_ignore_denied_rejected_and_failed(session, make_first):
+    make_first(session)
+    assert repo.active_remedies_for_order(session, "DM-10001") == ()
+
+
+def test_active_remedies_ignore_retries_tickets_escalations_and_other_orders(session):
+    add(session, refund(action_type=ActionType.RETRY_FAILED_REFUND, reason=None, refund_id=3))
+    add(
+        session,
+        refund(action_type=ActionType.CREATE_COURIER_TICKET, amount=None, reason=None),
+    )
+    add(
+        session,
+        refund(action_type=ActionType.ESCALATE_TO_HUMAN, amount=None, reason=None),
+        Decision.NEEDS_APPROVAL,
+    )
+    add(session, refund("DM-10002"))
+    assert repo.active_remedies_for_order(session, "DM-10001") == ()
+
+
+def test_active_remedies_can_exclude_one_request(session):
+    own = add(session, refund(), Decision.NEEDS_APPROVAL)
+    add(session, _reship(reason=RequestReason.OTHER))
+    remedies = repo.active_remedies_for_order(session, "DM-10001", own.id)
+    assert remedies == (("REQUEST_RESHIPMENT", "OTHER"),)
+
+
 # ---------- status changes ----------
 
 

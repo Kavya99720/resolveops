@@ -95,4 +95,7 @@ class EvidenceBuilder:
             existing_idempotency_keys=repository.active_keys_for_order(
                 db, clean_id, exclude_action_id
             ),
+            active_remedies=repository.active_remedies_for_order(
+                db, clean_id, exclude_action_id
+            ),
         )

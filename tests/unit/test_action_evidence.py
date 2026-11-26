@@ -287,6 +287,25 @@ def test_active_keys_for_the_order_are_included_but_denied_ones_are_not(builder,
     assert builder.build(db, 1, ORDER_ID).existing_idempotency_keys == {live.idempotency_key}
 
 
+def test_active_remedies_are_filled_from_the_agent_db(builder, db):
+    store(db, ORDER_ID, 149900, decision=Decision.NEEDS_APPROVAL)
+    store(db, ORDER_ID, 149900, reason="OTHER", action_type=ActionType.REQUEST_RESHIPMENT)
+    store(db, ORDER_ID, 5000, decision=Decision.DENY)  # not active
+    store(db, "DM-10002", 149900)  # another order
+    evidence = builder.build(db, 1, ORDER_ID)
+    assert evidence.active_remedies == (
+        ("REQUEST_REFUND", "NOT_RECEIVED"),
+        ("REQUEST_RESHIPMENT", "OTHER"),
+    )
+
+
+def test_active_remedies_exclude_the_requests_own_id(builder, db):
+    pending = store(db, ORDER_ID, 149900, decision=Decision.NEEDS_APPROVAL)
+    store(db, ORDER_ID, 149900, reason="OTHER", action_type=ActionType.REQUEST_RESHIPMENT)
+    evidence = builder.build(db, 1, ORDER_ID, exclude_action_id=pending.id)
+    assert evidence.active_remedies == (("REQUEST_RESHIPMENT", "OTHER"),)
+
+
 # ---------- exclude_action_id (re-check on approval) ----------
 
 

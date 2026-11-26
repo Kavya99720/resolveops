@@ -12,6 +12,7 @@ from services.agent.gateway.gateway import evaluate
 from services.agent.gateway.models import (
     ActionRequest,
     ActionType,
+    ActiveRemedy,
     Decision as D,
     Evidence,
     EventType,
@@ -722,6 +723,73 @@ class TestEscalation:
         )
         d = build.run(request, evidence)
         assert d.reason_codes == (R.DUPLICATE_ACTION,)
+
+
+# ---------- One remedy per order and reason (M5-4b) ----------
+
+REFUND = ActionType.REQUEST_REFUND
+RESHIP = ActionType.REQUEST_RESHIPMENT
+
+
+class TestRemedyAlreadyExists:
+    """An active refund/reshipment with the same reason blocks another one."""
+
+    def _remedy(self, action: ActionType, reason: RequestReason = RequestReason.NOT_RECEIVED):
+        return ActiveRemedy(action, reason)
+
+    @pytest.mark.parametrize("earlier, now_asking", [(REFUND, RESHIP), (RESHIP, REFUND)])
+    def test_second_remedy_same_reason_denied(self, build, earlier, now_asking):
+        evidence = build.evidence(active_remedies=(self._remedy(earlier),))
+        d = build.run(build.request(action_type=now_asking), evidence)
+        assert (d.decision, d.reason_codes) == (D.DENY, (R.REMEDY_ALREADY_EXISTS,))
+
+    def test_different_reason_is_not_blocked(self, build):
+        remedy = self._remedy(REFUND, RequestReason.OTHER)
+        d = build.run(build.request(action_type=RESHIP), build.evidence(active_remedies=(remedy,)))
+        assert R.REMEDY_ALREADY_EXISTS not in d.reason_codes
+        assert d.decision == D.EXECUTE
+
+    def test_no_active_remedy_is_not_blocked(self, build):
+        d = build.run(build.request(), build.evidence())
+        assert (d.decision, d.reason_codes) == (D.EXECUTE, (R.OK,))
+
+    def test_exact_repeat_still_reports_duplicate_action(self, build):
+        request = build.request(action_type=RESHIP)
+        evidence = build.evidence(
+            active_remedies=(self._remedy(RESHIP),),
+            existing_idempotency_keys=frozenset({request.idempotency_key()}),
+        )
+        assert build.run(request, evidence).reason_codes == (R.DUPLICATE_ACTION,)
+
+    def test_retry_ticket_and_escalation_are_unaffected(self, build):
+        evidence = build.evidence(active_remedies=(self._remedy(REFUND),))
+        ticket = build.request(
+            action_type=ActionType.CREATE_COURIER_TICKET, amount_paise=None, reason=None
+        )
+        escalation = build.request(
+            action_type=ActionType.ESCALATE_TO_HUMAN, amount_paise=None, reason=None
+        )
+        retry = build.request(
+            action_type=ActionType.RETRY_FAILED_REFUND, reason=None, refund_id=7
+        )
+        assert build.run(ticket, evidence).decision == D.EXECUTE
+        assert build.run(escalation, evidence).reason_codes == (R.AGENT_ESCALATION,)
+        assert R.REMEDY_ALREADY_EXISTS not in build.run(retry, evidence).reason_codes
+
+
+class TestReshipmentDuplicateCharge:
+    """A reshipment for a double charge is denied by the Gateway alone."""
+
+    def test_denied_as_invalid_request(self, build):
+        request = build.request(action_type=RESHIP, reason=RequestReason.DUPLICATE_CHARGE)
+        d = build.run(request, build.evidence())
+        assert d.decision == D.DENY
+        assert R.INVALID_REQUEST in d.reason_codes
+
+    def test_refund_for_duplicate_charge_is_not_hit_by_this_rule(self, build):
+        request = build.request(reason=RequestReason.DUPLICATE_CHARGE)
+        d = build.run(request, build.evidence())
+        assert R.INVALID_REQUEST not in d.reason_codes
 
 
 # ---------- Time, purity and identity ----------

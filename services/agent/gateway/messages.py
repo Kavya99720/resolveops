@@ -62,6 +62,9 @@ _MESSAGES: dict[ReasonCode, str] = {
     ReasonCode.NOT_RETURNED_TO_ORIGIN: (
         "The records don't show this order as returned to the seller."
     ),
+    ReasonCode.REMEDY_ALREADY_EXISTS: (
+        "A request for this order is already in progress."
+    ),
 }
 
 # When a DENY has several reasons, the customer gets ONE sentence: the first of these

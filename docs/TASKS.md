@@ -28,9 +28,22 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 ## M4 – Agent (read-only)
 - [ ] LLM provider factory (Groq, Gemini, Ollama) with retries and rate limiting
   - [x] M4-2 Part 1: Groq wrapper, rate limit, retries, call caps, LLM call records (Groq only; Gemini and Ollama not done)
+  - [ ] Gemini and Ollama providers
 - [x] Read-only tools (M4-1: six tools with the ownership gate)
-- [ ] LangGraph: understand, clarify, investigate, retrieve policy, decide
+- [x] LangGraph: understand, clarify, investigate, retrieve policy, decide
+  - Built read-only: load_context, investigate (with tools), retrieve_policy, respond. "Understand" is merged into investigate; decide, gate and act belong to M5.
+- [x] System prompts (investigate and respond)
+- [x] Fake-model tests for the graph and the Groq wrapper
+- [x] First real smoke run against Groq (VERDICT OK)
 - [ ] CLI chat to test
+
+### M4 backlog (measure in M7, do not tune on a single run)
+- [ ] Replies sometimes omit the days_ago and the 7-day limit
+- [ ] An invented "claim form" phrase appeared once
+- [ ] "hi" sometimes gets an order-id question instead of a greeting
+- [ ] Replies contain markdown the UI must render or strip
+- [ ] The model is not repeatable, so M7 runs each scenario 3 times
+- [ ] Add turn_id to tool and LLM records for tracing
 
 ## M5 – Actions and safety
 - [ ] Action tools through the Gateway

@@ -50,6 +50,15 @@ def text(content: str) -> AIMessage:
     return AIMessage(content=content)
 
 
+def truncated_reply(limit: int = 1024) -> AIMessage:
+    """An empty reply that stopped because the output budget ran out (all spent on reasoning)."""
+    return AIMessage(
+        content="",
+        response_metadata={"finish_reason": "length"},
+        usage_metadata={"input_tokens": 50, "output_tokens": limit, "total_tokens": 50 + limit},
+    )
+
+
 def tool_call(name: str, args: dict[str, Any] | None = None) -> AIMessage:
     """A model reply that calls one tool."""
     return tool_calls([(name, args or {})])
@@ -104,10 +113,14 @@ class FakeChatModel:
         self.script: list[Any] = list(script or [])
         self.fallback = fallback
         self.requests: list[Request] = []
+        self.efforts: list[str | None] = []  # per-request reasoning_effort override (None = default)
         self.bound_tools: Any = None
 
-    def _next(self, tools_bound: bool, messages: list[BaseMessage]) -> Any:
+    def _next(
+        self, tools_bound: bool, messages: list[BaseMessage], effort: str | None = None
+    ) -> Any:
         self.requests.append(Request(tools_bound, list(messages)))
+        self.efforts.append(effort)
         if self.script:
             item = self.script.pop(0)
             if callable(item):  # a script step may do something first (for example move the clock)
@@ -123,13 +136,23 @@ class FakeChatModel:
     def invoke(self, messages: list[BaseMessage]) -> Any:
         return self._next(False, messages)
 
-    def bind_tools(self, tools: Any) -> Any:
-        self.bound_tools = tools
+    def bind(self, **kwargs: Any) -> Any:
+        parent = self
+
+        class Plain:
+            def invoke(self, messages: list[BaseMessage]) -> Any:
+                return parent._next(False, messages, kwargs.get("reasoning_effort"))
+
+        return Plain()
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        if self.bound_tools is None:
+            self.bound_tools = tools
         parent = self
 
         class Bound:
             def invoke(self, messages: list[BaseMessage]) -> Any:
-                return parent._next(True, messages)
+                return parent._next(True, messages, kwargs.get("reasoning_effort"))
 
         return Bound()
 

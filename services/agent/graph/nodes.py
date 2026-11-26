@@ -22,7 +22,7 @@ from langgraph.graph import END
 from pydantic import BaseModel, ValidationError
 
 from services.agent.llm.groq_client import LlmError, LlmTurn
-from services.agent.prompts.system import INVESTIGATE_PROMPT, RESPOND_PROMPT
+from services.agent.prompts.system import INVESTIGATE_PROMPT, RESPOND_PROMPT, with_today
 from services.agent.tools.formatting import normalize_order_id
 from services.agent.tools.read_tools import TOOL_SPECS, ReadTools
 from services.agent.tools.results import (
@@ -149,7 +149,7 @@ class AgentNodes:
 
     def investigate(self, state: AgentState) -> dict[str, Any]:
         """Ask the model (tools bound): call tools, or ask one follow-up question."""
-        system = INVESTIGATE_PROMPT
+        system = with_today(INVESTIGATE_PROMPT, self._now)  # the turn clock, not the system clock
         if state["focus_order_id"]:
             system += (
                 f"\nOrder in focus from earlier in this conversation: {state['focus_order_id']}. "
@@ -215,7 +215,7 @@ class AgentNodes:
             EndedReason.STEP_CAP if _wants_tools(state["messages"][-1]) else EndedReason.ANSWERED
         )
         messages: list[BaseMessage] = [
-            SystemMessage(content=RESPOND_PROMPT),
+            SystemMessage(content=with_today(RESPOND_PROMPT, self._now)),
             *_plain_history(state["messages"]),
         ]
         gathered = _gathered_text(state["tool_results"])

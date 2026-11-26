@@ -74,10 +74,12 @@ class FakeModel:
     def __init__(self, script: list[Any]) -> None:
         self.script = list(script)
         self.requests: list[bool] = []  # for each request: were tools bound?
+        self.efforts: list[str | None] = []  # for each request: the per-request effort override
         self.bound_tools: Any = None
 
-    def _next(self, tools_bound: bool) -> Any:
+    def _next(self, tools_bound: bool, effort: str | None = None) -> Any:
         self.requests.append(tools_bound)
+        self.efforts.append(effort)
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -86,13 +88,23 @@ class FakeModel:
     def invoke(self, messages: list[Any]) -> Any:
         return self._next(False)
 
-    def bind_tools(self, tools: Any) -> Any:
-        self.bound_tools = tools
+    def bind(self, **kwargs: Any) -> Any:
+        parent = self
+
+        class Plain:
+            def invoke(self, messages: list[Any]) -> Any:
+                return parent._next(False, kwargs.get("reasoning_effort"))
+
+        return Plain()
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        if self.bound_tools is None:
+            self.bound_tools = tools
         parent = self
 
         class Bound:
             def invoke(self, messages: list[Any]) -> Any:
-                return parent._next(True)
+                return parent._next(True, kwargs.get("reasoning_effort"))
 
         return Bound()
 
@@ -453,6 +465,154 @@ def test_build_groq_client_makes_no_request_and_hides_key() -> None:
     settings = LlmSettings(model="openai/gpt-oss-20b", api_key=API_KEY)
     client = build_groq_client(settings, TOOL_SPECS)  # builds ChatGroq; no network call
     assert API_KEY not in repr(client)
+
+
+# ---------- reasoning effort, output limit, truncated replies ----------
+
+
+def truncated(limit: int = 1024, finish: str = "length") -> AIMessage:
+    """An empty reply: the reasoning model spent its whole output budget thinking."""
+    return AIMessage(
+        content="",
+        response_metadata={"finish_reason": finish},
+        usage_metadata={"input_tokens": 50, "output_tokens": limit, "total_tokens": 50 + limit},
+    )
+
+
+def test_effort_and_token_settings_defaults_and_validation() -> None:
+    settings = LlmSettings(model="m", api_key=API_KEY)
+    assert settings.reasoning_effort == "low"
+    assert settings.max_output_tokens == 1024
+    for effort in ("low", "medium", "high"):
+        assert LlmSettings(model="m", api_key=API_KEY, reasoning_effort=effort).reasoning_effort == effort
+    with pytest.raises(ValueError, match="reasoning_effort must be one of low, medium, high"):
+        LlmSettings(model="m", api_key=API_KEY, reasoning_effort="extreme")
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        LlmSettings(model="m", api_key=API_KEY, max_output_tokens=0)
+
+
+class TestLoadEffortSettings:
+    @pytest.fixture(autouse=True)
+    def _env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(settings_module, "load_dotenv", lambda *a, **k: False)
+        for name in ("GROQ_REASONING_EFFORT", "GROQ_MAX_OUTPUT_TOKENS", "GROQ_REQUESTS_PER_MINUTE"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("GROQ_API_KEY", API_KEY)
+        monkeypatch.setenv("GROQ_MODEL", "m")
+
+    def test_defaults(self) -> None:
+        settings = load_llm_settings()
+        assert (settings.reasoning_effort, settings.max_output_tokens) == ("low", 1024)
+
+    def test_values_are_read(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("GROQ_REASONING_EFFORT", " Medium ")
+        monkeypatch.setenv("GROQ_MAX_OUTPUT_TOKENS", "2048")
+        settings = load_llm_settings()
+        assert (settings.reasoning_effort, settings.max_output_tokens) == ("medium", 2048)
+
+    def test_bad_effort_gives_a_clear_error_without_echoing_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GROQ_REASONING_EFFORT", "turbo-secret")
+        with pytest.raises(RuntimeError, match="GROQ_REASONING_EFFORT must be one of: low, medium, high") as info:
+            load_llm_settings()
+        assert "turbo-secret" not in str(info.value)
+
+    @pytest.mark.parametrize("bad", ["abc", "0", "-1", "1.5"])
+    def test_bad_max_tokens(self, monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
+        monkeypatch.setenv("GROQ_MAX_OUTPUT_TOKENS", bad)
+        with pytest.raises(RuntimeError, match="GROQ_MAX_OUTPUT_TOKENS") as info:
+            load_llm_settings()
+        assert bad not in str(info.value)
+
+
+def test_truncated_then_success_retries_once_with_low_effort() -> None:
+    env = make([truncated(), ok("final")], reasoning_effort="high")
+    message = env.turn.call(MESSAGES, node="respond", with_tools=False)
+    assert message.content == "final"
+    assert env.model.requests == [False, False]
+    assert env.model.efforts == [None, "low"]  # first call: the configured effort; retry: low
+    (record,) = env.recorder.llm_records
+    assert record.status == LlmStatus.OK
+    assert record.internal_reason == "output_truncated"
+    assert record.attempts == 2
+    assert env.turn.calls_made == 1  # a retry is an attempt, not another LLM call
+    assert env.clock.sleeps == []
+
+
+def test_truncated_with_tools_bound_retries_with_tools_and_low_effort() -> None:
+    env = make([truncated(), ok("final")])
+    env.turn.call(MESSAGES, node="investigate")
+    assert env.model.requests == [True, True]
+    assert env.model.efforts == [None, "low"]
+
+
+def test_token_count_at_the_limit_also_counts_as_truncated() -> None:
+    env = make([truncated(limit=500, finish="stop"), ok("final")], max_output_tokens=500)
+    env.turn.call(MESSAGES, node="respond", with_tools=False)
+    assert env.model.efforts == [None, "low"]
+
+
+def test_truncated_twice_is_a_failure_with_a_safe_message() -> None:
+    env = make([truncated(), truncated()])
+    with pytest.raises(LlmError) as info:
+        env.turn.call(MESSAGES, node="respond", with_tools=False)
+    assert info.value.status == LlmStatus.BAD_RESPONSE
+    assert info.value.reason == "output_truncated"
+    assert info.value.attempts == 2
+    assert len(env.model.requests) == 2  # only ONE retry
+    (record,) = env.recorder.llm_records
+    assert record.status == LlmStatus.BAD_RESPONSE and record.internal_reason == "output_truncated"
+    assert "provider" not in str(info.value)
+
+
+def test_truncation_retry_does_not_use_up_network_retries() -> None:
+    env = make([truncated(), http_error(503), ok("final")])
+    env.turn.call(MESSAGES, node="respond", with_tools=False)
+    assert env.clock.sleeps == [1.0]  # the 503 after the truncation was still retried
+    assert env.recorder.llm_records[0].attempts == 3
+
+
+def test_truncation_retry_respects_the_call_cap() -> None:
+    env = make([truncated(), ok("one"), ok("two")], max_llm_calls=1)
+    env.turn.call(MESSAGES, node="respond", with_tools=False)  # one call, two attempts
+    with pytest.raises(LlmError) as info:
+        env.turn.call(MESSAGES, node="respond", with_tools=False)
+    assert info.value.status == LlmStatus.CAP_REACHED
+
+
+def test_empty_reply_that_is_not_truncated_is_not_retried() -> None:
+    quiet = AIMessage(
+        content="",
+        response_metadata={"finish_reason": "stop"},
+        usage_metadata={"input_tokens": 5, "output_tokens": 3, "total_tokens": 8},
+    )
+    env = make([quiet])
+    assert env.turn.call(MESSAGES, node="respond", with_tools=False) is quiet
+    assert len(env.model.requests) == 1
+
+
+def test_a_tool_call_reply_is_never_treated_as_truncated() -> None:
+    call = AIMessage(
+        content="",
+        tool_calls=[{"name": "get_order", "args": {"order_id": "DM-10001"}, "id": "c1", "type": "tool_call"}],
+        response_metadata={"finish_reason": "length"},
+    )
+    env = make([call])
+    assert env.turn.call(MESSAGES, node="investigate") is call
+    assert len(env.model.requests) == 1
+
+
+def test_real_groq_client_gets_effort_and_limit_and_a_low_effort_copy() -> None:
+    settings = LlmSettings(model="openai/gpt-oss-20b", api_key=API_KEY, reasoning_effort="medium", max_output_tokens=777)
+    client = build_groq_client(settings, TOOL_SPECS)  # no request is made
+    assert client._model.reasoning_effort == "medium"
+    assert client._model.max_tokens == 777
+    low_plain = client._runnable(with_tools=False, low_effort=True)
+    low_tools = client._runnable(with_tools=True, low_effort=True)
+    assert low_plain.kwargs["reasoning_effort"] == "low"
+    assert low_tools.kwargs["reasoning_effort"] == "low"
+    assert "tools" in low_tools.kwargs
 
 
 # ---------- recorder compatibility ----------

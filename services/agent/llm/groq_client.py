@@ -64,8 +64,12 @@ class ChatModel(Protocol):
         """Send messages, return the model's AIMessage."""
         ...
 
-    def bind_tools(self, tools: Sequence[dict[str, Any]]) -> Runnable:
-        """Return a model that may answer with tool calls."""
+    def bind_tools(self, tools: Sequence[dict[str, Any]], **kwargs: Any) -> Runnable:
+        """Return a model that may answer with tool calls (kwargs are passed to each request)."""
+        ...
+
+    def bind(self, **kwargs: Any) -> Runnable:
+        """Return the model with extra request parameters, such as reasoning_effort."""
         ...
 
 
@@ -186,6 +190,32 @@ def _usage(message: AIMessage) -> tuple[int | None, int | None]:
     )
 
 
+def _has_text(message: AIMessage) -> bool:
+    """True if the reply has any visible text."""
+    content = message.content
+    if isinstance(content, str):
+        return bool(content.strip())
+    return any(
+        (isinstance(block, str) and block.strip())
+        or (isinstance(block, dict) and block.get("type") == "text" and str(block.get("text", "")).strip())
+        for block in content
+    )
+
+
+def is_truncated(message: AIMessage, max_output_tokens: int) -> bool:
+    """True if the reply is empty because the output budget ran out.
+
+    Reasoning models spend output tokens on thinking first. An empty reply with no
+    tool calls is "truncated" when the provider says finish_reason is "length" or the
+    output token count reached the limit.
+    """
+    if _has_text(message) or message.tool_calls:
+        return False
+    finish_reason = (getattr(message, "response_metadata", None) or {}).get("finish_reason")
+    _tokens_in, tokens_out = _usage(message)
+    return finish_reason == "length" or (tokens_out is not None and tokens_out >= max_output_tokens)
+
+
 # ---------- the client ----------
 
 
@@ -208,8 +238,11 @@ class LlmClient:
             from services.agent.clock import now as now  # lazy: that module loads .env at import
 
         self.settings = settings
+        self._model = model
+        self._schemas = tool_schemas(tool_specs)
         self._plain: Runnable = model
-        self._with_tools: Runnable = model.bind_tools(tool_schemas(tool_specs))
+        self._with_tools: Runnable = model.bind_tools(self._schemas)
+        self._low_effort: dict[bool, Runnable] = {}  # built the first time a retry needs it
         self._clock = clock
         self._sleep = sleep
         self._jitter = jitter
@@ -224,14 +257,33 @@ class LlmClient:
         """Start the call budget (call cap and deadline) for one customer turn."""
         return LlmTurn(self, session_id, recorder)
 
+    def _runnable(self, with_tools: bool, low_effort: bool) -> Runnable:
+        """The model to call. The low-effort copy is used once, after a truncated reply."""
+        if not low_effort:
+            return self._with_tools if with_tools else self._plain
+        if with_tools not in self._low_effort:
+            self._low_effort[with_tools] = (
+                self._model.bind_tools(self._schemas, reasoning_effort="low")
+                if with_tools
+                else self._model.bind(reasoning_effort="low")
+            )
+        return self._low_effort[with_tools]
+
     def _invoke(
         self, messages: list[BaseMessage], with_tools: bool, deadline_at: float
-    ) -> tuple[AIMessage, int]:
-        """Call the model with limiter and retries. Returns (message, attempts)."""
-        runnable = self._with_tools if with_tools else self._plain
+    ) -> tuple[AIMessage, int, str | None]:
+        """Call the model with limiter and retries.
+
+        Returns (message, attempts, note). note is "output_truncated" when the first
+        reply was empty because the output budget ran out and the single low-effort
+        retry then worked. That retry is one more attempt, not another LLM call, and
+        it does not use up the network retries.
+        """
         cfg = self.settings
         attempts = 0
-        for retry in range(cfg.max_retries + 1):
+        network_retries = 0
+        truncated_once = False
+        while True:
             remaining = deadline_at - self._clock()
             if remaining <= 0:
                 raise LlmError(LlmStatus.DEADLINE, "deadline", attempts)
@@ -242,25 +294,30 @@ class LlmClient:
             attempts += 1
             failure: tuple[LlmStatus, str, bool, float | None] | None = None
             try:
-                result = runnable.invoke(messages)
+                result = self._runnable(with_tools, truncated_once).invoke(messages)
             except Exception as exc:  # noqa: BLE001 - mapped below; its text is never kept
                 status, reason, retryable = classify_error(exc)
                 failure = (status, reason, retryable, _retry_after_s(exc))
             else:
                 if not isinstance(result, AIMessage):
                     raise LlmError(LlmStatus.BAD_RESPONSE, "not_a_message", attempts)
-                return result, attempts
+                if not is_truncated(result, cfg.max_output_tokens):
+                    return result, attempts, "output_truncated" if truncated_once else None
+                if truncated_once:  # still empty after the low-effort retry
+                    raise LlmError(LlmStatus.BAD_RESPONSE, "output_truncated", attempts)
+                truncated_once = True
+                continue
 
             status, reason, retryable, retry_after = failure
-            if not retryable or retry == cfg.max_retries:
+            if not retryable or network_retries >= cfg.max_retries:
                 raise LlmError(status, reason, attempts)
-            wait = self._retry_wait(retry, retry_after)
+            wait = self._retry_wait(network_retries, retry_after)
             if wait > cfg.retry_max_wait_s:
                 raise LlmError(status, f"{reason}_wait_too_long", attempts)
             if wait >= deadline_at - self._clock():
                 raise LlmError(LlmStatus.DEADLINE, "deadline", attempts)
             self._sleep(wait)
-        raise LlmError(LlmStatus.UNAVAILABLE, "retries_exhausted", attempts)  # not reachable
+            network_retries += 1
 
     def _retry_wait(self, retry: int, retry_after: float | None) -> float:
         """Seconds to wait before the next try: Retry-After if given, else backoff + jitter."""
@@ -299,9 +356,10 @@ class LlmTurn:
         started = client._clock()
         message: AIMessage | None = None
         failure: LlmError | None = None
+        note: str | None = None
         attempts = 0
         try:
-            message, attempts = client._invoke(messages, with_tools, self._deadline_at)
+            message, attempts, note = client._invoke(messages, with_tools, self._deadline_at)
         except LlmError as error:
             failure, attempts = error, error.attempts
 
@@ -311,7 +369,7 @@ class LlmTurn:
                 node=node,
                 model=client.settings.model,
                 status=failure.status if failure else LlmStatus.OK,
-                internal_reason=failure.reason if failure else None,
+                internal_reason=failure.reason if failure else note,
                 attempts=attempts,
                 latency_ms=int((client._clock() - started) * 1000),
                 input_tokens=tokens_in,
@@ -332,7 +390,10 @@ def build_groq_client(
     """Create the real client: ChatGroq (the only place langchain-groq is used).
 
     Temperature is 0. ChatGroq's own retries are turned off (max_retries=0) so
-    ours are the only ones. Call this ONCE at startup. It does not call Groq.
+    ours are the only ones. reasoning_effort and max_tokens are real ChatGroq fields
+    (checked in the installed langchain_groq); a retry after a truncated reply
+    overrides the effort per request with .bind(reasoning_effort="low").
+    Call this ONCE at startup. It does not call Groq.
     """
     from langchain_groq import ChatGroq
     from pydantic import SecretStr
@@ -341,6 +402,8 @@ def build_groq_client(
         model=settings.model,
         api_key=SecretStr(settings.api_key),
         temperature=0,
+        reasoning_effort=settings.reasoning_effort,
+        max_tokens=settings.max_output_tokens,
         timeout=settings.request_timeout_s,
         max_retries=0,
     )

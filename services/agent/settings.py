@@ -27,6 +27,9 @@ class AgentSettings:
 
 
 DEFAULT_REQUESTS_PER_MINUTE = 20  # placeholder until the real Groq free-tier number is set
+REASONING_EFFORTS = ("low", "medium", "high")  # what gpt-oss models accept
+DEFAULT_REASONING_EFFORT = "low"
+DEFAULT_MAX_OUTPUT_TOKENS = 1024
 
 
 @dataclass(frozen=True)
@@ -43,11 +46,17 @@ class LlmSettings:
     max_retries: int = 2  # extra tries after a 429, 5xx, timeout or connection error
     retry_backoff_s: float = 1.0  # wait before the first retry; doubles each retry
     retry_max_wait_s: float = 20.0  # never wait longer than this for one retry
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT  # low | medium | high (not a secret)
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS  # reasoning tokens count against this
 
     def __post_init__(self) -> None:
         """Reject values that would break the limiter or the caps."""
         if not self.model:
             raise ValueError("model must not be empty")
+        if self.reasoning_effort not in REASONING_EFFORTS:
+            raise ValueError(f"reasoning_effort must be one of {', '.join(REASONING_EFFORTS)}")
+        if self.max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be at least 1")
         if self.requests_per_minute < 1 or self.max_llm_calls < 1 or self.max_tool_steps < 1:
             raise ValueError("limits must be at least 1")
         if self.turn_deadline_s <= 0 or self.request_timeout_s <= 0:
@@ -59,7 +68,9 @@ class LlmSettings:
 def load_llm_settings() -> LlmSettings:
     """Read the LLM settings from the environment.
 
-    Needs GROQ_API_KEY and GROQ_MODEL. GROQ_REQUESTS_PER_MINUTE is optional.
+    Needs GROQ_API_KEY and GROQ_MODEL. Optional: GROQ_REQUESTS_PER_MINUTE,
+    GROQ_REASONING_EFFORT (low, medium or high; default low) and
+    GROQ_MAX_OUTPUT_TOKENS (default 1024).
     Raises RuntimeError (never printing a value) when something is missing or invalid.
     """
     load_dotenv()
@@ -75,7 +86,22 @@ def load_llm_settings() -> LlmSettings:
         if not raw_rpm.isdigit() or int(raw_rpm) < 1:
             raise RuntimeError("GROQ_REQUESTS_PER_MINUTE must be a positive whole number.")
         rpm = int(raw_rpm)
-    return LlmSettings(model=model, api_key=api_key, requests_per_minute=rpm)
+    effort = os.getenv("GROQ_REASONING_EFFORT", "").strip().lower() or DEFAULT_REASONING_EFFORT
+    if effort not in REASONING_EFFORTS:
+        raise RuntimeError(f"GROQ_REASONING_EFFORT must be one of: {', '.join(REASONING_EFFORTS)}.")
+    raw_tokens = os.getenv("GROQ_MAX_OUTPUT_TOKENS", "").strip()
+    max_tokens = DEFAULT_MAX_OUTPUT_TOKENS
+    if raw_tokens:
+        if not raw_tokens.isdigit() or int(raw_tokens) < 1:
+            raise RuntimeError("GROQ_MAX_OUTPUT_TOKENS must be a positive whole number.")
+        max_tokens = int(raw_tokens)
+    return LlmSettings(
+        model=model,
+        api_key=api_key,
+        requests_per_minute=rpm,
+        reasoning_effort=effort,
+        max_output_tokens=max_tokens,
+    )
 
 
 def load_settings() -> AgentSettings:

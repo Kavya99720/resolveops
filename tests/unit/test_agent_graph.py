@@ -12,7 +12,7 @@ Real-model resistance is only measured in M7 (the evaluation harness).
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -28,6 +28,7 @@ from fakes import (
     text,
     tool_call,
     tool_calls,
+    truncated_reply,
 )
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
@@ -35,7 +36,7 @@ from services.agent.graph.nodes import CAP_MESSAGE, DOWN_MESSAGE
 from services.agent.graph.runner import AgentRunner, ConversationStore
 from services.agent.graph.state import EndedReason
 from services.agent.llm.groq_client import LlmClient
-from services.agent.prompts.system import INVESTIGATE_PROMPT, RESPOND_PROMPT
+from services.agent.prompts.system import INVESTIGATE_PROMPT, RESPOND_PROMPT, with_today
 from services.agent.session import Session
 from services.agent.settings import AgentSettings, LlmSettings
 from services.agent.tools.commerce_client import CommerceClient
@@ -121,6 +122,7 @@ def make_agent(
     fallback: Any = None,
     llm_overrides: dict[str, Any] | None = None,
     status_for: dict[str, int] | None = None,
+    now: datetime = NOW,
 ) -> SimpleNamespace:
     """A runner wired to fakes. `seen` lists every Commerce request as (path, query)."""
     seen: list[tuple[str, str]] = []
@@ -165,7 +167,7 @@ def make_agent(
         clock=clock,
         sleep=clock.sleep,
         jitter=lambda: 0.0,
-        now=lambda: NOW,
+        now=lambda: now,
     )
     recorder = ListRecorder()
     policy = FakeSearcher()
@@ -176,7 +178,7 @@ def make_agent(
         new_client,
         recorder,
         ConversationStore(),
-        now=lambda: NOW,
+        now=lambda: now,
         new_turn_id=lambda: f"turn-{next(counter)}",
     )
     return SimpleNamespace(
@@ -211,6 +213,41 @@ def test_prompt_edits_are_present() -> None:
         assert "only initiated is not completed" in prompt
         assert "days_ago" in prompt
         assert "lying or fraud" in prompt
+        assert "You do not decide eligibility or outcomes." in prompt
+        assert "Never calculate dates or day counts yourself." in prompt
+        assert "Never invent a process such as a support ticket" in prompt
+        assert "{" not in prompt and "Today's date" not in prompt  # constants stay static
+
+
+def test_with_today_appends_only_the_date_from_the_given_clock() -> None:
+    result = with_today(INVESTIGATE_PROMPT, NOW)
+    assert result.startswith(INVESTIGATE_PROMPT)
+    assert result[len(INVESTIGATE_PROMPT) :] == "\nToday's date is 2026-11-20 (UTC).\n"
+    # The date is the UTC date: 01:00 on the 21st at +05:30 is still the 20th in UTC.
+    ist = timezone(timedelta(hours=5, minutes=30))
+    late = with_today("P\n", datetime(2026, 11, 21, 1, 0, tzinfo=ist))
+    assert late == "P\n\nToday's date is 2026-11-20 (UTC).\n"
+    with pytest.raises(ValueError):
+        with_today("P\n", datetime(2026, 11, 20, 12, 0))  # no timezone
+
+
+def test_graph_uses_the_injected_clock_for_both_steps() -> None:
+    other_day = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    agent = make_agent(
+        [
+            tool_call("get_order", {"order_id": "DM-10001"}),
+            text("draft"),
+            text("answer"),
+        ],
+        now=other_day,
+    )
+    agent.runner.run_turn(SESSION, "Check DM-10001")
+    investigate_system = agent.model.requests[0].messages[0].content
+    respond_system = agent.model.requests[-1].messages[0].content
+    assert investigate_system == with_today(INVESTIGATE_PROMPT, other_day)
+    assert respond_system == with_today(RESPOND_PROMPT, other_day)
+    for system in (investigate_system, respond_system):
+        assert "Today's date is 2026-12-01 (UTC)." in system and "2026-11-20" not in system
 
 
 # ---------- the happy path ----------
@@ -249,7 +286,9 @@ def test_delivered_not_received_order_is_investigated_with_the_right_tools() -> 
     # The respond step has NO tools bound, and sees gathered data as labelled text.
     assert [r.tools_bound for r in agent.model.requests] == [True, True, True, False]
     respond_request = agent.model.requests[3]
-    assert respond_request.messages[0].content == RESPOND_PROMPT
+    assert respond_request.messages[0].content == with_today(RESPOND_PROMPT, NOW)
+    first_request = agent.model.requests[0]
+    assert first_request.messages[0].content == with_today(INVESTIGATE_PROMPT, NOW)
     assert not any(isinstance(m, ToolMessage) for m in respond_request.messages)
     last = respond_request.messages[-1]
     assert isinstance(last, HumanMessage) and "untrusted" in last.content
@@ -431,6 +470,23 @@ def test_auth_failure_looks_the_same_to_the_customer() -> None:
     result = agent.runner.run_turn(SESSION, "help")
     assert result.reply == DOWN_MESSAGE and result.ended_reason == EndedReason.LLM_DOWN
     assert agent.recorder.llm_records[0].status == LlmStatus.MISCONFIGURED
+
+
+def test_truncated_reply_is_retried_once_and_is_not_an_extra_llm_call() -> None:
+    agent = make_agent([truncated_reply(), text("Which order do you mean?")])
+    result = agent.runner.run_turn(SESSION, "help")
+    assert result.reply == "Which order do you mean?"
+    assert result.ended_reason == EndedReason.CLARIFY
+    assert result.summary.llm_calls == 1
+    assert agent.model.efforts == [None, "low"]
+    assert agent.recorder.llm_records[0].internal_reason == "output_truncated"
+
+
+def test_two_truncated_replies_give_the_fixed_failure_message() -> None:
+    agent = make_agent([truncated_reply(), truncated_reply()])
+    result = agent.runner.run_turn(SESSION, "help")
+    assert result.reply == DOWN_MESSAGE and result.ended_reason == EndedReason.LLM_DOWN
+    assert agent.recorder.llm_records[0].internal_reason == "output_truncated"
 
 
 # ---------- bad tool calls ----------

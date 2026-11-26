@@ -77,6 +77,33 @@ class ApiPayment(_ApiModel):
     at: datetime
 
 
+class ApiReshipmentItem(_ApiModel):
+    """One line of a reshipment."""
+
+    sku: str
+    qty: int
+
+
+class ApiReshipment(_ApiModel):
+    """A reshipment (POST /reshipments)."""
+
+    id: int
+    order_id: str
+    items: list[ApiReshipmentItem]
+    status: str
+    created_at: datetime
+
+
+class ApiCourierTicket(_ApiModel):
+    """A courier ticket (POST /courier-tickets)."""
+
+    id: int
+    order_id: str
+    reason: str
+    status: str
+    created_at: datetime
+
+
 class ApiRefund(_ApiModel):
     """One refund on an order (GET /orders/{id}/refunds)."""
 

@@ -281,6 +281,14 @@ def build_rows() -> Rows:
             phone_masked="+91 97*****45",
             city="Kochi",
         ),
+        # Added in M5-3. Existing customers and orders are never renumbered.
+        Customer(
+            id=3,
+            name="Neha Kapoor",
+            email_masked="n***@example.com",
+            phone_masked="+91 96*****78",
+            city="Pune",
+        ),
     ]
 
     # Delivered but not received.
@@ -325,7 +333,44 @@ def build_rows() -> Rows:
     add_delivered_order(
         rows, "DM-20001", 2, Item("BOK-701", "Paperback Novel Set", 64900), 10, True
     )
+
+    # Added in M5-3, always LAST so every id above keeps its old value.
+    add_prepaid_rto_order(rows)
     return rows
+
+
+def add_prepaid_rto_order(rows: Rows) -> None:
+    """DM-30001 (customer 3): UPI, paid, three failed attempts, returned to origin.
+
+    The prepaid return-to-origin case: money was captured and no refund exists yet.
+    """
+    types = ShipmentEventType
+    sid = add_shipment(rows, "DM-30001", ShipmentStatus.RTO, ago(9).date())
+    add_event(rows, sid, types.PICKED_UP, ago(13), HUBS[0])
+    add_event(rows, sid, types.IN_TRANSIT, ago(12), HUBS[1])
+    attempts = [
+        (8, "Customer unavailable"),
+        (6, "Phone not reachable"),
+        (4, "Premises closed"),
+    ]
+    for days, note in attempts:
+        add_event(rows, sid, types.OUT_FOR_DELIVERY, ago(days, hours=4), HUBS[2])
+        add_event(rows, sid, types.ATTEMPT_FAILED, ago(days), HUBS[3], note=note)
+    add_event(rows, sid, types.RTO_INITIATED, ago(3), HUBS[2])
+    add_event(rows, sid, types.RTO_DELIVERED, ago(1), HUBS[0])
+    placed = ago(14)
+    add_order(
+        rows,
+        "DM-30001",
+        3,
+        PaymentMethod.UPI,
+        OrderStatus.RTO,
+        placed,
+        [Item("YOG-1301", "Yoga Mat Set", 129900, sid)],
+    )
+    add_payment(
+        rows, "DM-30001", 129900, PaymentStatus.CAPTURED, placed + timedelta(minutes=1)
+    )
 
 
 def add_double_charge_orders(rows: Rows) -> None:

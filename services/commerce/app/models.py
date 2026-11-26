@@ -210,6 +210,8 @@ class Reshipment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # UNIQUE (many NULLs allowed): the same request can never create two reshipments.
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
 
 
 class CourierTicket(Base):
@@ -222,3 +224,5 @@ class CourierTicket(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # UNIQUE (many NULLs allowed): the same request can never create two tickets.
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)

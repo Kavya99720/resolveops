@@ -23,6 +23,7 @@ class AgentSettings:
     connect_timeout_s: float = 2.0
     read_timeout_s: float = 5.0
     read_retries: int = 1  # extra tries for reads (timeouts, connection errors, 5xx)
+    write_retries: int = 1  # extra tries for writes that carry an idempotency key (same key)
     retry_backoff_s: float = 0.3  # wait before the first retry; doubles each retry
 
 

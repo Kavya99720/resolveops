@@ -253,9 +253,9 @@ class LlmClient:
         """Show the model name only; never the key."""
         return f"LlmClient(model={self.settings.model!r})"
 
-    def for_turn(self, session_id: str, recorder: Recorder) -> LlmTurn:
+    def for_turn(self, session_id: str, recorder: Recorder, turn_id: str | None = None) -> LlmTurn:
         """Start the call budget (call cap and deadline) for one customer turn."""
-        return LlmTurn(self, session_id, recorder)
+        return LlmTurn(self, session_id, recorder, turn_id)
 
     def _runnable(self, with_tools: bool, low_effort: bool) -> Runnable:
         """The model to call. The low-effort copy is used once, after a truncated reply."""
@@ -330,9 +330,12 @@ class LlmClient:
 class LlmTurn:
     """The LLM budget of ONE customer turn: a call cap, a deadline, and one record per call."""
 
-    def __init__(self, client: LlmClient, session_id: str, recorder: Recorder) -> None:
+    def __init__(
+        self, client: LlmClient, session_id: str, recorder: Recorder, turn_id: str | None = None
+    ) -> None:
         self._client = client
         self._session_id = session_id
+        self._turn_id = turn_id
         self._recorder = recorder
         self._deadline_at = client._clock() + client.settings.turn_deadline_s
         self.calls_made = 0
@@ -376,6 +379,7 @@ class LlmTurn:
                 output_tokens=tokens_out,
                 session_id=self._session_id,
                 started_at=started_at,
+                turn_id=self._turn_id,
             )
         )
         if failure is not None:

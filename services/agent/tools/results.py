@@ -79,6 +79,7 @@ class ToolCallRecord:
     result: dict[str, Any]  # the same JSON the model saw
     session_id: str
     started_at: datetime
+    turn_id: str | None = None  # the customer turn this call belongs to (for tracing)
 
 
 @dataclass(frozen=True)
@@ -124,6 +125,7 @@ class LlmCallRecord:
     output_tokens: int | None
     session_id: str
     started_at: datetime
+    turn_id: str | None = None  # the customer turn this call belongs to (for tracing)
 
 
 @dataclass(frozen=True)

@@ -132,14 +132,15 @@ class AgentRunner:
         client: CommerceClient | None = None
         try:
             client = self._new_client()
-            ctx = ToolContext(session, client, self._policy, started_at, self._recorder)
+            ctx = ToolContext(session, client, self._policy, started_at, self._recorder, turn_id)
             nodes = AgentNodes(
-                self._llm.for_turn(session.session_id, self._recorder),
+                self._llm.for_turn(session.session_id, self._recorder, turn_id),
                 ReadTools(ctx),
                 self._recorder,
                 max_tool_steps=self._llm.settings.max_tool_steps,
                 now=started_at,
                 session_id=session.session_id,
+                turn_id=turn_id,
             )
             state = build_graph(nodes).invoke(state, {"recursion_limit": _RECURSION_LIMIT})
         except Exception:  # noqa: BLE001 - a bug must not leak text; the customer gets a safe message

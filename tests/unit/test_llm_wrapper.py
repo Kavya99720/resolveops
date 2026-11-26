@@ -22,7 +22,7 @@ from services.agent.llm.groq_client import (
 )
 from services.agent.settings import DEFAULT_REQUESTS_PER_MINUTE, LlmSettings, load_llm_settings
 from services.agent.tools.read_tools import TOOL_SPECS
-from services.agent.tools.results import ListRecorder, LlmStatus, ToolStatus
+from services.agent.tools.results import ListRecorder, LlmCallRecord, LlmStatus, ToolStatus
 
 API_KEY = "sk-test-key-123"
 LEAK = "provider-secret-text https://api.groq.example/v1 sk-LEAK"
@@ -613,6 +613,38 @@ def test_real_groq_client_gets_effort_and_limit_and_a_low_effort_copy() -> None:
     assert low_plain.kwargs["reasoning_effort"] == "low"
     assert low_tools.kwargs["reasoning_effort"] == "low"
     assert "tools" in low_tools.kwargs
+
+
+# ---------- turn id ----------
+
+
+def test_llm_records_carry_the_turn_id_including_failures() -> None:
+    env = make([ok(), http_error(401), ok()])
+    turn = env.client.for_turn("sess-1", env.recorder, "turn-7")
+    turn.call(MESSAGES, node="investigate")
+    with pytest.raises(LlmError):
+        turn.call(MESSAGES, node="investigate")
+    turn.call(MESSAGES, node="respond", with_tools=False)
+    assert [r.turn_id for r in env.recorder.llm_records] == ["turn-7"] * 3
+
+
+def test_turn_id_defaults_to_none_and_old_constructors_still_work() -> None:
+    env = make([ok()])
+    env.turn.call(MESSAGES, node="investigate")  # for_turn("sess-1", recorder): no turn id
+    assert env.recorder.llm_records[0].turn_id is None
+    record = LlmCallRecord(
+        node="n",
+        model="m",
+        status=LlmStatus.OK,
+        internal_reason=None,
+        attempts=1,
+        latency_ms=0,
+        input_tokens=None,
+        output_tokens=None,
+        session_id="s",
+        started_at=NOW,
+    )  # no turn_id given
+    assert record.turn_id is None
 
 
 # ---------- recorder compatibility ----------

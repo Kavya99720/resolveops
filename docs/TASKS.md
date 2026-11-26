@@ -52,6 +52,28 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [ ] Input guard and promise check
 - [ ] Agent API endpoints
 
+### M5 plan (approved)
+- [ ] M5-0 turn_id on tool and LLM records
+- [ ] M5-1 Gateway changes (refund_id in key, RETURNED_TO_ORIGIN reason and rule, GPS NEEDS_APPROVAL rule, customer-safe reason messages)
+- [ ] M5-2 Agent DB (action_requests, approvals, audit_log, partial unique index, append-only trigger, Alembic for schema agent)
+- [ ] M5-3 Commerce idempotency keys on reshipments and courier tickets, new seed rows with NEW ids only, Commerce client write methods
+- [ ] M5-4 Evidence and proposal builder
+- [ ] M5-5 ActionService, Executor, approvals
+- [ ] M5-6 Agent wiring (propose_action, list_my_requests, gate/act nodes, promise_check, prompts)
+- [ ] M5-7 Agent API (sessions, ops approvals, audit)
+- [ ] M5-8 Real-model action smoke
+
+Decisions for M5:
+- The model never supplies an amount or evidence; code computes the amount and builds the evidence from fresh reads.
+- Partial (customer-chosen) amounts are out of scope.
+- A hard DENY cannot be overridden by an approval; approval only waives NEEDS_APPROVAL reasons.
+- One proposal per turn.
+- Ops auth is a shared OPS_API_KEY plus an X-Ops-User label (demo-grade, not production).
+- The executor re-reads a refund before a retry and skips it if it is no longer FAILED.
+- The reply may state only the code-written outcome sentence, and never "refunded", "credited" or "returned" unless Commerce says PROCESSED.
+- No reference id is shown to customers.
+- Only action_requests, approvals and audit_log are persisted in M5 (conversations, messages, tool_calls and llm_calls wait for M6).
+
 ## M6 – Frontend
 - [ ] React customer chat
 - [ ] Ops approval console

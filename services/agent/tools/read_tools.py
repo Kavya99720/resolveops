@@ -170,6 +170,7 @@ class ToolContext:
     policy: PolicySearcher
     now: datetime
     recorder: Recorder
+    turn_id: str | None = None  # put on every record of this turn, for tracing
 
 
 # ---------- internals ----------
@@ -268,6 +269,7 @@ class ReadTools:
             result=view,
             session_id=self._ctx.session.session_id,
             started_at=self._ctx.now,
+            turn_id=self._ctx.turn_id,
         )
         self._ctx.recorder.record(record)
         return ToolResult(view=view, record=record, facts=facts)

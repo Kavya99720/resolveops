@@ -125,7 +125,9 @@ class AgentNodes:
         max_tool_steps: int,
         now: datetime,
         session_id: str,
+        turn_id: str | None = None,
     ) -> None:
+        self._turn_id = turn_id
         self._llm = llm
         self._tools = tools
         self._recorder = recorder
@@ -286,6 +288,7 @@ class AgentNodes:
             result=view,
             session_id=self._session_id,
             started_at=self._now,
+            turn_id=self._turn_id,
         )
         self._recorder.record(record)
         return ToolResult(view=view, record=record)

@@ -489,6 +489,30 @@ def test_two_truncated_replies_give_the_fixed_failure_message() -> None:
     assert agent.recorder.llm_records[0].internal_reason == "output_truncated"
 
 
+# ---------- turn id ----------
+
+
+def test_every_tool_and_llm_record_of_a_turn_shares_one_turn_id() -> None:
+    agent = make_agent(
+        [
+            # one real call and one rejected call (the rejected one is recorded by the graph)
+            tool_calls([("get_order", {"order_id": "DM-10001"}), ("request_refund", {})]),
+            text("draft"),
+            text("answer"),
+            text("Which order?"),
+        ]
+    )
+    first = agent.runner.run_turn(SESSION, "Check DM-10001")
+    second = agent.runner.run_turn(SESSION, "and another thing")
+    rec = agent.recorder
+    assert first.summary.turn_id == "turn-1" and second.summary.turn_id == "turn-2"
+
+    assert len(rec.records) == 2 and len(rec.llm_records) == 4
+    assert {r.turn_id for r in rec.records} == {"turn-1"}  # tool records, incl. the rejected one
+    assert [r.turn_id for r in rec.llm_records] == ["turn-1", "turn-1", "turn-1", "turn-2"]
+    assert [r.status for r in rec.records] == [ToolStatus.OK, ToolStatus.INVALID_INPUT]
+
+
 # ---------- bad tool calls ----------
 
 

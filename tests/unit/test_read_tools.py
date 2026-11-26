@@ -29,7 +29,13 @@ from services.agent.tools.read_tools import (
     SearchPolicyArgs,
     ToolContext,
 )
-from services.agent.tools.results import HttpCall, ListRecorder, ToolStatus, error_view
+from services.agent.tools.results import (
+    HttpCall,
+    ListRecorder,
+    ToolCallRecord,
+    ToolStatus,
+    error_view,
+)
 
 BASE_URL = "http://commerce.test"
 API_KEY = "test-key-123"
@@ -198,6 +204,7 @@ def build(
     status_for: dict[str, int] | None = None,
     raise_transport: bool = False,
     now: datetime = NOW,
+    turn_id: str | None = None,
 ) -> SimpleNamespace:
     """Build ReadTools wired to a fake Commerce API. `seen` lists (path, query) of every request."""
     data = DATA if data is None else data
@@ -227,7 +234,12 @@ def build(
     recorder = ListRecorder()
     policy = searcher or FakeSearcher()
     ctx = ToolContext(
-        session=Session("sess-1", CUSTOMER), commerce=client, policy=policy, now=now, recorder=recorder
+        session=Session("sess-1", CUSTOMER),
+        commerce=client,
+        policy=policy,
+        now=now,
+        recorder=recorder,
+        turn_id=turn_id,
     )
     return SimpleNamespace(tools=ReadTools(ctx), recorder=recorder, seen=seen, client=client, policy=policy)
 
@@ -560,6 +572,34 @@ def test_one_record_per_call_including_failures_and_no_headers() -> None:
     assert [c.path for c in records[1].http_calls] == ["/orders/DM-10007"]
     assert [c.path for c in records[4].http_calls] == ["/orders/DM-10007/refunds"]
     assert records[3].http_calls == ()
+
+
+def test_every_record_carries_the_turn_id_including_failures() -> None:
+    env = build(turn_id="turn-42")
+    env.tools.list_my_orders()
+    env.tools.get_order("DM-10007")  # ok
+    env.tools.get_order("DM-20001")  # not owned
+    env.tools.get_payments("nope")  # bad format, zero HTTP
+    env.tools.search_policy("")  # invalid input
+    assert len(env.recorder.records) == 5
+    assert {r.turn_id for r in env.recorder.records} == {"turn-42"}
+
+
+def test_turn_id_defaults_to_none_and_old_constructors_still_work() -> None:
+    env = build()
+    assert env.tools.get_order("DM-10007").record.turn_id is None
+    record = ToolCallRecord(
+        tool_name="get_order",
+        args={},
+        status=ToolStatus.OK,
+        internal_reason=None,
+        latency_ms=0,
+        http_calls=(),
+        result={},
+        session_id="s",
+        started_at=NOW,
+    )  # no turn_id given
+    assert record.turn_id is None
 
 
 def test_naive_now_is_rejected() -> None:

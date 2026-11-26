@@ -13,6 +13,8 @@ from alembic import context
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 load_dotenv()
 
+from services.agent.db import models as agent_models  # noqa: E402,F401  (registers tables)
+from services.agent.db.base import Base as AgentBase  # noqa: E402
 from services.commerce.app import models  # noqa: E402,F401  (registers tables)
 from services.commerce.app.db import Base  # noqa: E402
 
@@ -33,13 +35,13 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Our tables, so 'autogenerate' can compare them with the database.
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, AgentBase.metadata]
 
 
 def include_name(name, type_, parent_names) -> bool:
-    """Only manage the "commerce" schema; ignore everything else."""
+    """Only manage the "commerce" and "agent" schemas; ignore everything else (eval)."""
     if type_ == "schema":
-        return name == "commerce"
+        return name in ("commerce", "agent")
     return True
 
 

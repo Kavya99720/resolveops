@@ -1,0 +1,276 @@
+"""Small database functions for action requests, approvals and the audit log.
+
+No business decisions live here: the Gateway decides, the ActionService (M5-5)
+calls these functions. Every function takes the Session and "now" from the
+caller, and none of them commits; the caller owns the transaction.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from services.agent.db.models import (
+    ACTIVE_STATUSES,
+    MONEY_ACTION_TYPES,
+    ActionRequestRecord,
+    ActionStatus,
+    ApprovalRecord,
+    ApprovalStatus,
+    AuditActor,
+    AuditLogRecord,
+)
+from services.agent.gateway.models import (
+    ActionRequest,
+    ActionType,
+    Decision,
+    GatewayDecision,
+    RequestReason,
+)
+
+# What the first status is, for each Gateway decision.
+_INITIAL_STATUS: dict[Decision, ActionStatus] = {
+    # EXECUTING, not PROPOSED: the row takes the idempotency key before any money moves.
+    Decision.EXECUTE: ActionStatus.EXECUTING,
+    Decision.DENY: ActionStatus.DENIED,
+    Decision.NEEDS_APPROVAL: ActionStatus.PENDING_APPROVAL,
+}
+
+# Allowed status changes. Anything not listed (including every move out of
+# DENIED, REJECTED, EXECUTED and FAILED) is refused.
+_TRANSITIONS: dict[ActionStatus, frozenset[ActionStatus]] = {
+    ActionStatus.PENDING_APPROVAL: frozenset({ActionStatus.APPROVED, ActionStatus.REJECTED}),
+    ActionStatus.APPROVED: frozenset({ActionStatus.EXECUTING}),
+    ActionStatus.EXECUTING: frozenset({ActionStatus.EXECUTED, ActionStatus.FAILED}),
+}
+
+# A claim "counts" once a person or the system acted on it. A hard DENY does not
+# count; a REJECTED one does (the customer did make the claim).
+_CLAIM_STATUSES: tuple[ActionStatus, ...] = (
+    ActionStatus.PENDING_APPROVAL,
+    ActionStatus.APPROVED,
+    ActionStatus.REJECTED,
+    ActionStatus.EXECUTING,
+    ActionStatus.EXECUTED,
+)
+_CLAIM_ACTION_TYPES: tuple[ActionType, ...] = (
+    ActionType.REQUEST_REFUND,
+    ActionType.REQUEST_RESHIPMENT,
+)
+
+
+class InvalidTransitionError(ValueError):
+    """Raised when an action request is moved to a status it may not move to."""
+
+
+# ---------- action requests ----------
+
+
+def create_action_request(
+    session: Session,
+    *,
+    customer_id: int,
+    request: ActionRequest,
+    decision: GatewayDecision,
+    now: datetime,
+    conversation_id: str | None = None,
+    turn_id: str | None = None,
+) -> ActionRequestRecord:
+    """Store a proposal with the Gateway's decision. The first status follows the decision.
+
+    EXECUTE -> EXECUTING, DENY -> DENIED, NEEDS_APPROVAL -> PENDING_APPROVAL.
+    A reshipment must carry amount_paise (the goods value), because it counts
+    towards the 30-day auto limit; otherwise a customer could avoid the limit by
+    asking for reshipments. Raises ValueError for a missing or non-positive
+    amount, or when the decision belongs to a different request. A repeat of an
+    active request raises IntegrityError from the partial unique index; check
+    find_active_by_key first.
+    """
+    if request.action_type == ActionType.REQUEST_RESHIPMENT and request.amount_paise is None:
+        raise ValueError("REQUEST_RESHIPMENT needs amount_paise (the goods value in paise).")
+    if request.amount_paise is not None and request.amount_paise <= 0:
+        raise ValueError("amount_paise must be a positive whole number of paise.")
+    if decision.idempotency_key != request.idempotency_key():
+        raise ValueError("The Gateway decision does not belong to this request.")
+    record = ActionRequestRecord(
+        customer_id=customer_id,
+        conversation_id=conversation_id,
+        turn_id=turn_id,
+        action_type=ActionType(request.action_type),
+        order_id=request.order_id,
+        amount_paise=request.amount_paise,
+        reason=request.reason,
+        refund_id=None if request.refund_id is None else str(request.refund_id),
+        gateway_decision=decision.decision,
+        reason_codes=[code.value for code in decision.reason_codes],
+        status=_INITIAL_STATUS[decision.decision],
+        idempotency_key=decision.idempotency_key,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(record)
+    session.flush()  # fills in record.id and raises early if the unique index is hit
+    return record
+
+
+def set_status(
+    session: Session, record: ActionRequestRecord, new_status: ActionStatus, now: datetime
+) -> ActionRequestRecord:
+    """Move a request to a new status if the move is allowed (see _TRANSITIONS)."""
+    if new_status not in _TRANSITIONS.get(record.status, frozenset()):
+        raise InvalidTransitionError(f"Cannot move from {record.status} to {new_status}.")
+    record.status = new_status
+    record.updated_at = now
+    session.flush()
+    return record
+
+
+def get_action_request(session: Session, action_request_id: int) -> ActionRequestRecord | None:
+    """Return one request by id, or None."""
+    return session.get(ActionRequestRecord, action_request_id)
+
+
+def find_active_by_key(session: Session, idempotency_key: str) -> ActionRequestRecord | None:
+    """Return the active request that holds this key (a repeat gets the original), or None."""
+    stmt = select(ActionRequestRecord).where(
+        ActionRequestRecord.idempotency_key == idempotency_key,
+        ActionRequestRecord.status.in_(ACTIVE_STATUSES),
+    )
+    return session.scalars(stmt).first()
+
+
+def list_for_customer(
+    session: Session, customer_id: int, limit: int = 20
+) -> list[ActionRequestRecord]:
+    """Return the customer's most recent requests, newest first."""
+    stmt = (
+        select(ActionRequestRecord)
+        .where(ActionRequestRecord.customer_id == customer_id)
+        .order_by(ActionRequestRecord.created_at.desc(), ActionRequestRecord.id.desc())
+        .limit(limit)
+    )
+    return list(session.scalars(stmt))
+
+
+# ---------- numbers the Gateway needs (Evidence fields) ----------
+
+
+def active_keys_for_order(session: Session, order_id: str) -> frozenset[str]:
+    """Idempotency keys of active requests on this order (Evidence.existing_idempotency_keys)."""
+    stmt = select(ActionRequestRecord.idempotency_key).where(
+        ActionRequestRecord.order_id == order_id,
+        ActionRequestRecord.status.in_(ACTIVE_STATUSES),
+    )
+    return frozenset(session.scalars(stmt))
+
+
+def auto_executed_total_30d(
+    session: Session, customer_id: int, now: datetime, window_days: int = 30
+) -> int:
+    """Paise the agent auto-executed for this customer in the window.
+
+    Counts refunds, refund retries AND reshipments (by goods value) that the Gateway
+    let through by itself and that are EXECUTING (in flight) or EXECUTED. Requests a
+    human approved are not counted: they already had a review.
+    """
+    stmt = select(func.coalesce(func.sum(ActionRequestRecord.amount_paise), 0)).where(
+        ActionRequestRecord.customer_id == customer_id,
+        ActionRequestRecord.gateway_decision == Decision.EXECUTE,
+        ActionRequestRecord.status.in_((ActionStatus.EXECUTING, ActionStatus.EXECUTED)),
+        ActionRequestRecord.action_type.in_(MONEY_ACTION_TYPES),
+        ActionRequestRecord.created_at >= now - timedelta(days=window_days),
+        ActionRequestRecord.created_at <= now,
+    )
+    return int(session.scalar(stmt) or 0)
+
+
+def prior_not_received_claims(
+    session: Session, customer_id: int, now: datetime, window_days: int = 90
+) -> int:
+    """Count earlier NOT_RECEIVED claims by this customer in the window.
+
+    Claims that a human REJECTED are counted too. Requests the Gateway denied
+    outright, and failed ones, are not.
+    """
+    stmt = select(func.count(ActionRequestRecord.id)).where(
+        ActionRequestRecord.customer_id == customer_id,
+        ActionRequestRecord.reason == RequestReason.NOT_RECEIVED,
+        ActionRequestRecord.action_type.in_(_CLAIM_ACTION_TYPES),
+        ActionRequestRecord.status.in_(_CLAIM_STATUSES),
+        ActionRequestRecord.created_at >= now - timedelta(days=window_days),
+        ActionRequestRecord.created_at <= now,
+    )
+    return int(session.scalar(stmt) or 0)
+
+
+# ---------- approvals ----------
+
+
+def create_approval(
+    session: Session, record: ActionRequestRecord, now: datetime
+) -> ApprovalRecord:
+    """Open a PENDING approval for a request that is waiting for a human."""
+    if record.status != ActionStatus.PENDING_APPROVAL:
+        raise InvalidTransitionError("Only a PENDING_APPROVAL request can have an approval.")
+    approval = ApprovalRecord(
+        action_request_id=record.id,
+        status=ApprovalStatus.PENDING,
+        requested_at=now,
+    )
+    session.add(approval)
+    session.flush()
+    return approval
+
+
+# ---------- audit log ----------
+
+
+def append_audit(
+    session: Session,
+    *,
+    actor: AuditActor | str,
+    event: str,
+    entity: str,
+    payload: dict[str, Any] | None = None,
+    now: datetime,
+    action_request_id: int | None = None,
+    session_id: str | None = None,
+    turn_id: str | None = None,
+    customer_id: int | None = None,
+) -> AuditLogRecord:
+    """Add one row to the append-only audit log.
+
+    PAYLOAD RULE: reason codes, ids, amounts (paise) and statuses only. No message
+    text and no personal data ever goes into payload.
+    Raises ValueError for an actor that is not an AuditActor value.
+    """
+    row = AuditLogRecord(
+        actor=AuditActor(actor),
+        event=event,
+        entity=entity,
+        payload=payload or {},
+        ts=now,
+        action_request_id=action_request_id,
+        session_id=session_id,
+        turn_id=turn_id,
+        customer_id=customer_id,
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def list_audit_by_session(
+    session: Session, session_id: str, limit: int = 100
+) -> list[AuditLogRecord]:
+    """Return the last `limit` audit rows of one session, oldest first (newest last)."""
+    newest = (
+        select(AuditLogRecord)
+        .where(AuditLogRecord.session_id == session_id)
+        .order_by(AuditLogRecord.ts.desc(), AuditLogRecord.id.desc())
+        .limit(limit)
+    )
+    return list(reversed(list(session.scalars(newest))))

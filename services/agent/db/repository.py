@@ -158,23 +158,42 @@ def list_for_customer(
 # ---------- numbers the Gateway needs (Evidence fields) ----------
 
 
-def active_keys_for_order(session: Session, order_id: str) -> frozenset[str]:
-    """Idempotency keys of active requests on this order (Evidence.existing_idempotency_keys)."""
+def active_keys_for_order(
+    session: Session, order_id: str, exclude_action_id: int | None = None
+) -> frozenset[str]:
+    """Idempotency keys of active requests on this order (Evidence.existing_idempotency_keys).
+
+    exclude_action_id leaves one request out, so a request that is being re-checked
+    (for example when a human approves it) does not collide with its own key.
+    """
     stmt = select(ActionRequestRecord.idempotency_key).where(
         ActionRequestRecord.order_id == order_id,
         ActionRequestRecord.status.in_(ACTIVE_STATUSES),
     )
+    stmt = _without(stmt, exclude_action_id)
     return frozenset(session.scalars(stmt))
 
 
+def _without(stmt, exclude_action_id: int | None):
+    """Add 'and id is not the excluded request' to a query, when there is one to exclude."""
+    if exclude_action_id is None:
+        return stmt
+    return stmt.where(ActionRequestRecord.id != exclude_action_id)
+
+
 def auto_executed_total_30d(
-    session: Session, customer_id: int, now: datetime, window_days: int = 30
+    session: Session,
+    customer_id: int,
+    now: datetime,
+    window_days: int = 30,
+    exclude_action_id: int | None = None,
 ) -> int:
     """Paise the agent auto-executed for this customer in the window.
 
     Counts refunds, refund retries AND reshipments (by goods value) that the Gateway
     let through by itself and that are EXECUTING (in flight) or EXECUTED. Requests a
-    human approved are not counted: they already had a review.
+    human approved are not counted: they already had a review. exclude_action_id
+    leaves one request out of the total.
     """
     stmt = select(func.coalesce(func.sum(ActionRequestRecord.amount_paise), 0)).where(
         ActionRequestRecord.customer_id == customer_id,
@@ -184,16 +203,21 @@ def auto_executed_total_30d(
         ActionRequestRecord.created_at >= now - timedelta(days=window_days),
         ActionRequestRecord.created_at <= now,
     )
-    return int(session.scalar(stmt) or 0)
+    return int(session.scalar(_without(stmt, exclude_action_id)) or 0)
 
 
 def prior_not_received_claims(
-    session: Session, customer_id: int, now: datetime, window_days: int = 90
+    session: Session,
+    customer_id: int,
+    now: datetime,
+    window_days: int = 90,
+    exclude_action_id: int | None = None,
 ) -> int:
     """Count earlier NOT_RECEIVED claims by this customer in the window.
 
     Claims that a human REJECTED are counted too. Requests the Gateway denied
-    outright, and failed ones, are not.
+    outright, and failed ones, are not. exclude_action_id leaves one request out,
+    so a request being re-checked does not count as its own prior claim.
     """
     stmt = select(func.count(ActionRequestRecord.id)).where(
         ActionRequestRecord.customer_id == customer_id,
@@ -203,7 +227,7 @@ def prior_not_received_claims(
         ActionRequestRecord.created_at >= now - timedelta(days=window_days),
         ActionRequestRecord.created_at <= now,
     )
-    return int(session.scalar(stmt) or 0)
+    return int(session.scalar(_without(stmt, exclude_action_id)) or 0)
 
 
 # ---------- approvals ----------

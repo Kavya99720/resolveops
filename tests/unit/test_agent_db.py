@@ -242,6 +242,31 @@ def test_total_includes_in_flight_executing_rows(session):
     assert repo.auto_executed_total_30d(session, 1, NOW) == 140000
 
 
+def test_total_can_exclude_one_request(session):
+    keep = executed(session, refund("DM-1", 100000))
+    leave_out = executed(session, refund("DM-2", 40000))
+    assert repo.auto_executed_total_30d(session, 1, NOW) == 140000
+    assert repo.auto_executed_total_30d(session, 1, NOW, exclude_action_id=leave_out.id) == 100000
+    assert keep.id != leave_out.id
+
+
+def test_claims_can_exclude_one_request(session):
+    keep = executed(session, refund("DM-1"))
+    leave_out = add(session, refund("DM-2"), Decision.NEEDS_APPROVAL)
+    assert repo.prior_not_received_claims(session, 1, NOW) == 2
+    assert repo.prior_not_received_claims(session, 1, NOW, exclude_action_id=leave_out.id) == 1
+    assert repo.prior_not_received_claims(session, 1, NOW, exclude_action_id=keep.id) == 1
+
+
+def test_active_keys_can_exclude_one_request(session):
+    one = add(session, refund("DM-1"))
+    two = add(session, refund("DM-1", amount=5))
+    assert repo.active_keys_for_order(session, "DM-1") == {one.idempotency_key, two.idempotency_key}
+    assert repo.active_keys_for_order(session, "DM-1", exclude_action_id=one.id) == {
+        two.idempotency_key
+    }
+
+
 def test_total_ignores_courier_tickets(session):
     ticket = ActionRequest(action_type=ActionType.CREATE_COURIER_TICKET, order_id="DM-1", reason="x")
     executed(session, ticket)

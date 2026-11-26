@@ -58,6 +58,7 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [ ] M5-2 Agent DB (action_requests, approvals, audit_log, partial unique index, append-only trigger, Alembic for schema agent)
 - [ ] M5-3 Commerce idempotency keys on reshipments and courier tickets, new seed rows with NEW ids only, Commerce client write methods
 - [ ] M5-4 Evidence and proposal builder
+- [ ] M5-4b Block a second remedy (refund plus reshipment of the same goods) for the same order and reason; needs a Gateway rule and an Evidence field from agent.action_requests; must be done before M5-5
 - [ ] M5-5 ActionService, Executor, approvals
 - [ ] M5-6 Agent wiring (propose_action, list_my_requests, gate/act nodes, promise_check, prompts)
 - [ ] M5-7 Agent API (sessions, ops approvals, audit)

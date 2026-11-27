@@ -22,6 +22,8 @@ import uuid
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
+from services.agent.db.base import make_session_factory
+from services.agent.gateway.config import load_policy_config
 from services.agent.graph.runner import AgentRunner, commerce_factory
 from services.agent.graph.state import EndedReason
 from services.agent.llm.groq_client import build_groq_client
@@ -277,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
         print("Loading the policy index (the first run downloads the embedding model)...")
         policy = PolicyRetriever(load_policy_chunks(), FastEmbedEmbedder())  # created ONCE
         llm = build_groq_client(llm_settings, TOOL_SPECS)
+        policy_config = load_policy_config()  # the Gateway limits (M5-6: the runner needs them)
+        db_factory = make_session_factory()  # agent database; reads DATABASE_URL, never printed
     except RuntimeError as error:  # our settings loaders: messages never contain values
         print(f"SETUP FAILED: {error}")
         return 2
@@ -285,7 +289,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     recorder = ListRecorder()
-    runner = AgentRunner(llm, policy, commerce_factory(commerce_settings), recorder)
+    runner = AgentRunner(
+        llm,
+        policy,
+        commerce_factory(commerce_settings),
+        recorder,
+        db_factory=db_factory,
+        policy_config=policy_config,
+    )
     session = Session(session_id=f"smoke-{uuid.uuid4().hex[:8]}", customer_id=CUSTOMER_ID)
     print(
         f"Model: {llm_settings.model}  |  reasoning effort: {llm_settings.reasoning_effort}"

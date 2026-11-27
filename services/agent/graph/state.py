@@ -7,6 +7,8 @@ from typing import TypedDict
 
 from langchain_core.messages import BaseMessage
 
+from services.agent.actions.outcome import ActionOutcome
+from services.agent.actions.proposals import ProposalInput
 from services.agent.session import Session
 from services.agent.tools.results import ToolResult
 
@@ -36,3 +38,7 @@ class AgentState(TypedDict):
     llm_calls: int  # LLM calls made this turn
     final_reply: str | None  # set when the turn is finished
     ended_reason: EndedReason | None
+    proposal: ProposalInput | None  # the one proposal accepted this turn (in memory only)
+    outcome: ActionOutcome | None  # set by the gate node; makes this a "decision turn"
+    model_text: str | None  # what the respond model wrote, before the code sentence is added
+    promise_replaced: bool  # promise_check replaced the model's text this turn

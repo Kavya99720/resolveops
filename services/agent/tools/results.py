@@ -140,6 +140,8 @@ class TurnSummary:
     tool_calls: int  # tool results produced (includes the code-run policy search)
     latency_ms: int
     started_at: datetime
+    promise_replaced: bool = False  # promise_check replaced the model's text (no text stored)
+    decision_made: bool = False  # the gate ran ActionService this turn
 
 
 class Recorder(Protocol):

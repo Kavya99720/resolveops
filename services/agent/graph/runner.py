@@ -19,7 +19,12 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from sqlalchemy.orm import Session as DbSession
 
+from services.agent.actions.evidence import EvidenceBuilder
+from services.agent.actions.executor import Executor
+from services.agent.actions.service import ActionService
+from services.agent.gateway.models import PolicyConfig
 from services.agent.llm.groq_client import LlmClient
 from services.agent.session import Session
 from services.agent.settings import AgentSettings
@@ -28,11 +33,11 @@ from services.agent.tools.read_tools import PolicySearcher, ReadTools, ToolConte
 from services.agent.tools.results import Recorder, TurnSummary
 
 from .build import build_graph
+from .guard import EMPTY_MESSAGE, check_user_message
 from .nodes import DOWN_MESSAGE, AgentNodes
 from .state import AgentState, EndedReason
 
 MAX_HISTORY_MESSAGES = 12
-EMPTY_MESSAGE = "Please type your question and I'll take a look."
 _RECURSION_LIMIT = 40  # more than the longest possible path (about 16 steps)
 
 
@@ -97,9 +102,18 @@ class AgentRunner:
         store: ConversationStore | None = None,
         now: Callable[[], datetime] | None = None,
         new_turn_id: Callable[[], str] | None = None,
+        db_factory: Callable[[], DbSession] | None = None,
+        policy_config: PolicyConfig | None = None,
     ) -> None:
+        """Create the runner. `db_factory` and `policy_config` switch actions on.
+
+        Without them the agent has no ActionService: a proposal gets the "can't check right
+        now" outcome and list_my_requests is unavailable (this keeps read-only uses working).
+        """
         if now is None:
             from services.agent.clock import now as now  # lazy: that module loads .env at import
+        self._db_factory = db_factory
+        self._policy_config = policy_config
         self._llm = llm
         self._policy = policy
         self._new_client = new_commerce_client
@@ -113,10 +127,20 @@ class AgentRunner:
         started = time.perf_counter()
         started_at = self._now()
         turn_id = self._new_turn_id()
-        if not text.strip():
+        guard = check_user_message(text)
+        if not guard.ok:  # empty, or too long: a fixed reply, no graph, nothing saved
             return self._finish(
-                turn_id, session, started, started_at, EMPTY_MESSAGE, EndedReason.CLARIFY, 0, 0, 0
+                turn_id,
+                session,
+                started,
+                started_at,
+                guard.reply or EMPTY_MESSAGE,
+                EndedReason.CLARIFY,
+                0,
+                0,
+                0,
             )
+        text = guard.clean_text
 
         conversation = self.store.get(session.session_id)
         state: AgentState = {
@@ -128,11 +152,20 @@ class AgentRunner:
             "llm_calls": 0,
             "final_reply": None,
             "ended_reason": None,
+            "proposal": None,
+            "outcome": None,
+            "model_text": None,
+            "promise_replaced": False,
         }
         client: CommerceClient | None = None
+        db: DbSession | None = None
         try:
             client = self._new_client()
-            ctx = ToolContext(session, client, self._policy, started_at, self._recorder, turn_id)
+            db = self._db_factory() if self._db_factory is not None else None
+            actions = self._new_action_service(client, started_at) if db is not None else None
+            ctx = ToolContext(
+                session, client, self._policy, started_at, self._recorder, turn_id, db=db
+            )
             nodes = AgentNodes(
                 self._llm.for_turn(session.session_id, self._recorder, turn_id),
                 ReadTools(ctx),
@@ -141,13 +174,14 @@ class AgentRunner:
                 now=started_at,
                 session_id=session.session_id,
                 turn_id=turn_id,
+                actions=actions,
+                db=db,
             )
             state = build_graph(nodes).invoke(state, {"recursion_limit": _RECURSION_LIMIT})
         except Exception:  # noqa: BLE001 - a bug must not leak text; the customer gets a safe message
             state["final_reply"], state["ended_reason"] = DOWN_MESSAGE, EndedReason.LLM_DOWN
         finally:
-            if client is not None:
-                client.close()
+            _close_quietly(db, client)
 
         reply = state["final_reply"] or DOWN_MESSAGE
         reason = state["ended_reason"] or EndedReason.LLM_DOWN
@@ -166,6 +200,25 @@ class AgentRunner:
             state["llm_calls"],
             state["tool_steps"],
             len(state["tool_results"]),
+            promise_replaced=state["promise_replaced"],
+            decision_made=state["outcome"] is not None,
+        )
+
+    def _new_action_service(
+        self, client: CommerceClient, started_at: datetime
+    ) -> ActionService | None:
+        """A per-turn ActionService on this turn's fresh Commerce client (None if not configured).
+
+        The clock is the turn's fixed time. The Executor stays the only writer to Commerce.
+        """
+        if self._policy_config is None:
+            return None
+        clock = lambda: started_at  # noqa: E731 - one fixed reading for the whole turn
+        return ActionService(
+            EvidenceBuilder(client, self._policy_config, clock),
+            Executor(client, clock),
+            self._policy_config,
+            clock,
         )
 
     def _finish(
@@ -179,6 +232,8 @@ class AgentRunner:
         llm_calls: int,
         tool_steps: int,
         tool_calls: int,
+        promise_replaced: bool = False,
+        decision_made: bool = False,
     ) -> TurnResult:
         """Write the turn summary (no message text) and build the result."""
         summary = TurnSummary(
@@ -190,6 +245,27 @@ class AgentRunner:
             tool_calls=tool_calls,
             latency_ms=int((time.perf_counter() - started) * 1000),
             started_at=started_at,
+            promise_replaced=promise_replaced,
+            decision_made=decision_made,
         )
         self._recorder.record_turn(summary)
         return TurnResult(reply, reason, summary)
+
+
+def _close_quietly(db: DbSession | None, client: CommerceClient | None) -> None:
+    """End the turn's resources on every exit: roll back and close the DB session, close the client.
+
+    ActionService commits its own work, so the rollback only discards anything left open.
+    A failure while closing one must not stop the other or reach the customer.
+    """
+    if db is not None:
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            db.close()
+        except Exception:  # noqa: BLE001
+            pass
+    if client is not None:
+        client.close()

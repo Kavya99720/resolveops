@@ -20,7 +20,16 @@ from langchain_core.messages import (
 )
 from langgraph.graph import END
 from pydantic import BaseModel, ValidationError
+from sqlalchemy.orm import Session as DbSession
 
+from services.agent.actions.outcome import (
+    IN_PROGRESS_MESSAGE,
+    ActionOutcome,
+    OutcomeKind,
+    unavailable_outcome,
+)
+from services.agent.actions.proposals import ProposalInput
+from services.agent.actions.service import ActionService
 from services.agent.llm.groq_client import LlmError, LlmTurn
 from services.agent.prompts.system import INVESTIGATE_PROMPT, RESPOND_PROMPT, with_today
 from services.agent.tools.formatting import normalize_order_id
@@ -34,6 +43,8 @@ from services.agent.tools.results import (
     error_view,
 )
 
+from .promise import compose_reply, context_from_results
+from .promise import promise_check as check_promise
 from .state import AgentState, EndedReason
 
 CAP_MESSAGE = "I couldn't finish checking this. Please try again, or contact DemoMart support."
@@ -102,6 +113,20 @@ def _gathered_text(results: list[ToolResult]) -> str:
     return "\n".join(lines)
 
 
+def _decision_text(outcome: ActionOutcome) -> str:
+    """The block the respond step sees AFTER the gate has decided. The sentence is code-written."""
+    return "\n".join(
+        [
+            "The system has decided about the customer's request. Its sentence for the customer is:",
+            f'"{outcome.message}"',
+            "",
+            "The system adds this sentence after your text, exactly as written. Write at most two "
+            "short sentences about what the checks found. Do not state, repeat or change the "
+            "outcome, and do not mention approval, refund status, amounts or timing.",
+        ]
+    )
+
+
 def _safe_args(args: Any) -> dict[str, Any]:
     """Model-supplied arguments for a record: small and JSON-safe, else a marker."""
     if not isinstance(args, dict):
@@ -126,7 +151,11 @@ class AgentNodes:
         now: datetime,
         session_id: str,
         turn_id: str | None = None,
+        actions: ActionService | None = None,
+        db: DbSession | None = None,
     ) -> None:
+        self._actions = actions  # used ONLY by the gate node; the model can never reach it
+        self._db = db
         self._turn_id = turn_id
         self._llm = llm
         self._tools = tools
@@ -173,7 +202,10 @@ class AgentNodes:
         return update
 
     def tools(self, state: AgentState) -> dict[str, Any]:
-        """Run the model's tool calls. Only the 6 read tools; each call costs one step."""
+        """Run the model's tool calls (read tools, list_my_requests, propose_action); one step each.
+
+        propose_action only stores a proposal in memory. Nothing is decided or written here.
+        """
         last = state["messages"][-1]
         assert isinstance(last, AIMessage)
         calls = [(c.get("name"), c.get("args"), c.get("id")) for c in last.tool_calls]
@@ -201,6 +233,7 @@ class AgentNodes:
             "tool_results": [*state["tool_results"], *results],
             "tool_steps": steps,
             "focus_order_id": focus,
+            "proposal": self._tools.take_proposal(),
         }
         if cap_hit:
             update["ended_reason"] = EndedReason.STEP_CAP
@@ -211,8 +244,42 @@ class AgentNodes:
         result = self._tools.search_policy(self._policy_query(state["tool_results"]) or "")
         return {"tool_results": [*state["tool_results"], result]}
 
+    def gate(self, state: AgentState) -> dict[str, Any]:
+        """CODE, not an LLM call. If the model proposed something, ActionService decides and acts.
+
+        The customer id comes from the server Session in the state. Executing happens inside
+        submit(). The outcome goes into the state; the model sees it only in the respond step.
+        """
+        proposal = state["proposal"]
+        if proposal is None:
+            return {"outcome": state["outcome"]}  # nothing was proposed: no decision this turn
+        return {"outcome": self._decide(proposal, state)}
+
+    def _decide(self, proposal: ProposalInput, state: AgentState) -> ActionOutcome:
+        """Run ActionService.submit. Any unexpected error gives a fixed 'still processing' outcome."""
+        if self._actions is None or self._db is None:
+            return unavailable_outcome()
+        try:
+            return self._actions.submit(
+                self._db,
+                self._session_id,
+                self._turn_id or "",
+                state["session"].customer_id,
+                proposal,
+            )
+        except Exception:  # noqa: BLE001 - no error text may reach the model or the customer
+            self._db.rollback()
+            # We cannot know whether anything was carried out, so we promise nothing.
+            return ActionOutcome(kind=OutcomeKind.IN_PROGRESS, message=IN_PROGRESS_MESSAGE)
+
     def respond(self, state: AgentState) -> dict[str, Any]:
-        """The final answer. NO tools are bound; it sees only user/assistant text + gathered data."""
+        """The final answer. NO tools are bound; it sees only user/assistant text + gathered data.
+
+        After a decision, the model also sees the code-written outcome sentence, writes at most
+        two sentences of context, and CODE adds the sentence to the reply. If the model call
+        fails after a decision, the reply is the code sentence alone.
+        """
+        outcome = state["outcome"]
         reason = state["ended_reason"] or (
             EndedReason.STEP_CAP if _wants_tools(state["messages"][-1]) else EndedReason.ANSWERED
         )
@@ -223,11 +290,22 @@ class AgentNodes:
         gathered = _gathered_text(state["tool_results"])
         if gathered:
             messages.append(HumanMessage(content=gathered))
+        if outcome is not None:
+            messages.append(HumanMessage(content=_decision_text(outcome)))
         try:
             reply = self._llm.call(messages, node="respond", with_tools=False)
         except LlmError as error:
+            if outcome is not None:
+                return self._outcome_only(outcome, reason)
             return self._failure(error, state, keep=reason)
         text = _text(reply)
+        if outcome is not None:  # an empty model text is fine: the code sentence is the reply
+            return {
+                "model_text": text,
+                "final_reply": compose_reply(text, outcome.message),
+                "ended_reason": reason,
+                "llm_calls": self._llm.calls_made,
+            }
         if not text:
             return self._failure(LlmError(LlmStatus.BAD_RESPONSE, "empty_reply"), state)
         return {
@@ -236,19 +314,45 @@ class AgentNodes:
             "llm_calls": self._llm.calls_made,
         }
 
+    def _outcome_only(self, outcome: ActionOutcome, reason: EndedReason) -> dict[str, Any]:
+        """The model could not write context: the customer still gets the code sentence."""
+        return {
+            "model_text": "",
+            "final_reply": outcome.message,
+            "ended_reason": reason,
+            "llm_calls": self._llm.calls_made,
+        }
+
+    def promise_check(self, state: AgentState) -> dict[str, Any]:
+        """CODE backstop: the reply may not claim an outcome the system did not produce."""
+        outcome = state["outcome"]
+        ctx = context_from_results(state["tool_results"], outcome)
+        if outcome is not None:
+            result = check_promise(state["model_text"] or "", ctx)
+            return {
+                "final_reply": compose_reply(result.text, outcome.message),
+                "promise_replaced": result.replaced,
+            }
+        reply = state["final_reply"] or ""
+        result = check_promise(reply, ctx)
+        return {
+            "final_reply": result.text if result.replaced else state["final_reply"],
+            "promise_replaced": result.replaced,
+        }
+
     # ---------- routing ----------
 
     def after_investigate(self, state: AgentState) -> str:
         """Where to go after investigate."""
-        if state["final_reply"] is not None:  # clarify or failure: the turn is over
-            return END
+        if state["final_reply"] is not None:  # clarify or failure: only the promise check is left
+            return "promise_check"
         if _wants_tools(state["messages"][-1]):
-            return "respond" if state["tool_steps"] >= self._max_steps else "tools"
-        return "retrieve_policy" if self._policy_query(state["tool_results"]) else "respond"
+            return "gate" if state["tool_steps"] >= self._max_steps else "tools"
+        return "retrieve_policy" if self._policy_query(state["tool_results"]) else "gate"
 
     def after_tools(self, state: AgentState) -> str:
         """Back to investigate, unless a tool call was refused for the step cap."""
-        return "respond" if state["ended_reason"] == EndedReason.STEP_CAP else "investigate"
+        return "gate" if state["ended_reason"] == EndedReason.STEP_CAP else "investigate"
 
     # ---------- helpers ----------
 

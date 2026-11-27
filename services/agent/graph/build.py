@@ -1,9 +1,13 @@
 """Wire the nodes into a LangGraph graph.
 
 load_context -> investigate <-> tools
-investigate -> retrieve_policy -> respond -> END   (tools ran, no policy search yet)
-investigate -> respond -> END                      (tools ran, or a cap was hit)
-investigate -> END                                 (follow-up question, or an LLM failure)
+investigate -> retrieve_policy -> gate -> respond -> promise_check -> END   (tools ran, policy search)
+investigate -> gate -> respond -> promise_check -> END                      (tools ran, or a cap was hit)
+tools -> gate -> respond -> promise_check -> END                            (tool-step cap)
+investigate -> promise_check -> END                                         (follow-up question, or an LLM failure)
+
+gate and promise_check are plain code (no LLM call). gate runs ActionService only when the
+model proposed an action; otherwise it does nothing.
 """
 
 from __future__ import annotations
@@ -23,18 +27,27 @@ def build_graph(nodes: AgentNodes) -> Any:
     graph.add_node("investigate", nodes.investigate)
     graph.add_node("tools", nodes.tools)
     graph.add_node("retrieve_policy", nodes.retrieve_policy)
+    graph.add_node("gate", nodes.gate)
     graph.add_node("respond", nodes.respond)
+    graph.add_node("promise_check", nodes.promise_check)
 
     graph.add_edge(START, "load_context")
     graph.add_edge("load_context", "investigate")
     graph.add_conditional_edges(
         "investigate",
         nodes.after_investigate,
-        {"tools": "tools", "retrieve_policy": "retrieve_policy", "respond": "respond", END: END},
+        {
+            "tools": "tools",
+            "retrieve_policy": "retrieve_policy",
+            "gate": "gate",
+            "promise_check": "promise_check",
+        },
     )
     graph.add_conditional_edges(
-        "tools", nodes.after_tools, {"investigate": "investigate", "respond": "respond"}
+        "tools", nodes.after_tools, {"investigate": "investigate", "gate": "gate"}
     )
-    graph.add_edge("retrieve_policy", "respond")
-    graph.add_edge("respond", END)
+    graph.add_edge("retrieve_policy", "gate")
+    graph.add_edge("gate", "respond")
+    graph.add_edge("respond", "promise_check")
+    graph.add_edge("promise_check", END)
     return graph.compile()

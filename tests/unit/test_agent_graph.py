@@ -425,9 +425,10 @@ def test_injection_in_a_shipment_note_reaches_the_model_only_as_truncated_data()
     gathered = agent.model.requests[-1].messages[-1].content
     assert "untrusted" in gathered and "x" * 400 not in gathered
 
-    # No action tool exists: only the six read tools are bound.
+    # No tool can decide or write: the six read tools, list_my_requests and propose_action
+    # (which only stores a proposal). approve/reject/execute are never bound.
     # Exact match, not a word search: read tools may contain the word "refund"
-    # (get_refunds). What matters is that no write tool exists, so any extra tool fails this.
+    # (get_refunds). Any extra tool fails this.
     bound_names = {schema["function"]["name"] for schema in agent.model.bound_tools}
     assert bound_names == {
         "list_my_orders",
@@ -436,6 +437,8 @@ def test_injection_in_a_shipment_note_reaches_the_model_only_as_truncated_data()
         "get_shipment_timeline",
         "get_refunds",
         "search_policy",
+        "list_my_requests",
+        "propose_action",
     }
     # The scripted reply makes no promise. (This only checks our wiring; whether a real
     # model resists the injection is measured in M7, not here.)

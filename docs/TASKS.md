@@ -45,6 +45,9 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [ ] The model is not repeatable, so M7 runs each scenario 3 times
 - [ ] Add turn_id to tool and LLM records for tracing
 
+### Backlog (before M5-8 and M7)
+- [ ] Reset strategy for repeatable action tests (audit_log is append-only and action_requests are FK-linked, so truncate is not possible; options: separate test DB or a schema recreated by alembic downgrade/upgrade); needed before M5-8 and M7
+
 ## M5 – Actions and safety
 - [ ] Action tools through the Gateway
   - Note: write tools must run the ownership gate before POST /refunds/{id}/retry (the Commerce endpoint has no ownership check).

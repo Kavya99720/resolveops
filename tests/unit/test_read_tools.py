@@ -277,10 +277,13 @@ def test_tool_specs_cover_all_tools_and_warn_about_untrusted_data() -> None:
         "get_shipment_timeline",
         "get_refunds",
         "search_policy",
+        "list_my_requests",
+        "propose_action",
     ]
     for name, description, _model in TOOL_SPECS:
         assert hasattr(ReadTools, name)
-        assert "untrusted" in description
+        if name != "propose_action":  # it returns only a fixed receipt, no store data
+            assert "untrusted" in description
 
 
 # ---------- list_my_orders ----------

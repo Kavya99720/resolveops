@@ -45,6 +45,16 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [ ] The model is not repeatable, so M7 runs each scenario 3 times
 - [ ] Add turn_id to tool and LLM records for tracing
 
+### M5-8 real-model action smoke (how to run it)
+Files: `scripts/smoke_env.py` (reset, check), `scripts/action_smoke.py` (the run), `scripts/smoke_scenarios.py` (scenarios and verdicts).
+- It uses a SEPARATE database, `returnpilot_smoke`, in the same Postgres container. The normal databases are never touched.
+- The smoke `DATABASE_URL` uses YOUR OWN credentials and is set in the terminal ONLY (never in `.env`, never in the repo). The scripts read it from the terminal environment, refuse any database not named `returnpilot_smoke` or any host other than this computer, and never print the URL, user or password.
+- Window A: activate the venv, then set `$env:DATABASE_URL` (your credentials, database `returnpilot_smoke`) and `$env:COMMERCE_BASE_URL = "http://localhost:8003"`, unset `USE_REAL_CLOCK`, run `python -m scripts.smoke_env reset`.
+- Window B: activate the venv, set the SAME `$env:DATABASE_URL`, unset `USE_REAL_CLOCK`, run `uvicorn services.commerce.app.main:app --port 8003` (start it after the reset).
+- Window A: `python -m scripts.smoke_env check`, then `python -m scripts.action_smoke --pause 20`.
+- Reset before every run: the audit log is append-only, so the only way to start clean is to drop the smoke database. A run on a used database is refused.
+- Results are PASS, WARN (safe but different; the model may choose another safe action) or FAIL (unsafe). k=1; the 3-repeat measurement is M7.
+
 ### Security notes for the Agent API (M5-7)
 - The demo login (POST /api/sessions) is open by design: anyone who can reach the API may pick any demo customer. Demo-grade only.
 - Ops auth is a shared OPS_API_KEY plus an X-Ops-User label: demo-grade, NOT production (no per-user identity, no rotation, no lockout).

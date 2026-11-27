@@ -29,6 +29,7 @@ from services.agent.gateway.models import (
     ActionType,
     Decision,
     GatewayDecision,
+    ReasonCode,
     RequestReason,
 )
 
@@ -79,6 +80,10 @@ def create_action_request(
     now: datetime,
     conversation_id: str | None = None,
     turn_id: str | None = None,
+    session_id: str | None = None,
+    policy_config_hash: str | None = None,
+    evidence: dict[str, Any] | None = None,
+    details: dict[str, Any] | None = None,
 ) -> ActionRequestRecord:
     """Store a proposal with the Gateway's decision. The first status follows the decision.
 
@@ -111,10 +116,98 @@ def create_action_request(
         idempotency_key=decision.idempotency_key,
         created_at=now,
         updated_at=now,
+        session_id=session_id,
+        policy_config_hash=policy_config_hash,
+        evidence=evidence,
+        details=details,
     )
     session.add(record)
     session.flush()  # fills in record.id and raises early if the unique index is hit
     return record
+
+
+def create_refused_request(
+    session: Session,
+    *,
+    customer_id: int,
+    action_type: ActionType,
+    order_id: str | None,
+    reason: str | None,
+    refund_id: int | None,
+    reason_codes: tuple[ReasonCode, ...],
+    now: datetime,
+    turn_id: str | None = None,
+    session_id: str | None = None,
+    policy_config_hash: str | None = None,
+    evidence: dict[str, Any] | None = None,
+    details: dict[str, Any] | None = None,
+) -> ActionRequestRecord:
+    """Store a DENIED row for a proposal that code refused before the Gateway (no request exists).
+
+    The amount is NULL. The key is built like any other, so the row looks the same to
+    reports; a DENIED row never holds the key, so asking again is always possible.
+    """
+    key_source = ActionRequest(
+        action_type=action_type, order_id=order_id, reason=reason, refund_id=refund_id
+    )
+    record = ActionRequestRecord(
+        customer_id=customer_id,
+        turn_id=turn_id,
+        action_type=ActionType(action_type),
+        order_id=order_id,
+        amount_paise=None,
+        reason=reason,
+        refund_id=None if refund_id is None else str(refund_id),
+        gateway_decision=Decision.DENY,
+        reason_codes=[code.value for code in reason_codes],
+        status=ActionStatus.DENIED,
+        idempotency_key=key_source.idempotency_key(),
+        created_at=now,
+        updated_at=now,
+        session_id=session_id,
+        policy_config_hash=policy_config_hash,
+        evidence=evidence,
+        details=details,
+    )
+    session.add(record)
+    session.flush()
+    return record
+
+
+def set_execution_result(
+    session: Session,
+    record: ActionRequestRecord,
+    *,
+    commerce_result: dict[str, Any] | None,
+    execution_error: str | None,
+    now: datetime,
+) -> ActionRequestRecord:
+    """Store what Commerce answered, or a short error code. Does not change the status."""
+    record.commerce_result = commerce_result
+    record.execution_error = execution_error
+    record.updated_at = now
+    session.flush()
+    return record
+
+
+def list_stuck_executing(
+    session: Session, older_than: datetime, limit: int = 100
+) -> list[ActionRequestRecord]:
+    """Requests that have been EXECUTING since before `older_than`, oldest first.
+
+    These are crashes or unknown results. Replaying one is safe: call
+    Executor.execute(db, id) again (keyed writes reuse the same key).
+    """
+    stmt = (
+        select(ActionRequestRecord)
+        .where(
+            ActionRequestRecord.status == ActionStatus.EXECUTING,
+            ActionRequestRecord.updated_at < older_than,
+        )
+        .order_by(ActionRequestRecord.updated_at, ActionRequestRecord.id)
+        .limit(limit)
+    )
+    return list(session.scalars(stmt))
 
 
 def set_status(
@@ -257,15 +350,22 @@ def prior_not_received_claims(
 
 
 def create_approval(
-    session: Session, record: ActionRequestRecord, now: datetime
+    session: Session,
+    record: ActionRequestRecord,
+    now: datetime,
+    case_summary: str | None = None,
 ) -> ApprovalRecord:
-    """Open a PENDING approval for a request that is waiting for a human."""
+    """Open a PENDING approval for a request that is waiting for a human.
+
+    case_summary is the code-built text the reviewer reads (no personal data).
+    """
     if record.status != ActionStatus.PENDING_APPROVAL:
         raise InvalidTransitionError("Only a PENDING_APPROVAL request can have an approval.")
     approval = ApprovalRecord(
         action_request_id=record.id,
         status=ApprovalStatus.PENDING,
         requested_at=now,
+        case_summary=case_summary,
     )
     session.add(approval)
     session.flush()

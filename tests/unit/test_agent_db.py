@@ -361,6 +361,124 @@ def test_reshipment_claims_count_too(session):
 # ---------- approvals and audit log ----------
 
 
+# ---------- M5-5a: execution fields, refused requests, stuck rows ----------
+
+
+def test_create_action_request_keeps_the_new_fields(session):
+    request = refund()
+    record = repo.create_action_request(
+        session,
+        customer_id=1,
+        request=request,
+        decision=decide(request),
+        now=NOW,
+        session_id="s1",
+        policy_config_hash="h" * 64,
+        evidence={"order": {"id": "DM-10001"}},
+        details={"amount_basis": "DELIVERED_ITEMS"},
+    )
+    session.expire_all()
+    assert record.session_id == "s1"
+    assert record.policy_config_hash == "h" * 64
+    assert record.evidence == {"order": {"id": "DM-10001"}}
+    assert record.details == {"amount_basis": "DELIVERED_ITEMS"}
+    assert record.commerce_result is None and record.execution_error is None
+
+
+def test_new_fields_are_optional(session):
+    record = add(session, refund())
+    assert record.session_id is None and record.evidence is None and record.details is None
+
+
+def test_refused_request_is_a_denied_row_without_an_amount(session):
+    record = repo.create_refused_request(
+        session,
+        customer_id=1,
+        action_type=ActionType.REQUEST_REFUND,
+        order_id="DM-10001",
+        reason="DUPLICATE_CHARGE",
+        refund_id=None,
+        reason_codes=(ReasonCode.NOT_A_DUPLICATE_CHARGE,),
+        now=NOW,
+        session_id="s1",
+    )
+    assert record.status == ActionStatus.DENIED
+    assert record.gateway_decision == Decision.DENY
+    assert record.amount_paise is None
+    assert record.reason_codes == ["NOT_A_DUPLICATE_CHARGE"]
+    assert record.session_id == "s1"
+
+
+def test_refused_reshipment_may_have_no_amount_but_a_live_one_may_not(session):
+    repo.create_refused_request(
+        session,
+        customer_id=1,
+        action_type=ActionType.REQUEST_RESHIPMENT,
+        order_id="DM-10001",
+        reason="DUPLICATE_CHARGE",
+        refund_id=None,
+        reason_codes=(ReasonCode.INVALID_REQUEST,),
+        now=NOW,
+    )
+    with pytest.raises(ValueError):
+        add(session, refund(action_type=ActionType.REQUEST_RESHIPMENT, amount=None))
+
+
+def test_refused_request_never_holds_the_key(session):
+    for _ in range(2):  # two identical refusals are both stored
+        repo.create_refused_request(
+            session,
+            customer_id=1,
+            action_type=ActionType.REQUEST_REFUND,
+            order_id="DM-10001",
+            reason="OTHER",
+            refund_id=None,
+            reason_codes=(ReasonCode.ALREADY_REFUNDED,),
+            now=NOW,
+        )
+    assert repo.active_keys_for_order(session, "DM-10001") == frozenset()
+    assert repo.active_remedies_for_order(session, "DM-10001") == ()
+
+
+def test_set_execution_result_stores_result_and_error_without_changing_status(session):
+    record = add(session, refund())
+    repo.set_execution_result(
+        session, record, commerce_result={"status": "INITIATED"}, execution_error=None, now=NOW
+    )
+    assert record.commerce_result == {"status": "INITIATED"}
+    assert record.status == ActionStatus.EXECUTING
+    repo.set_execution_result(
+        session, record, commerce_result=None, execution_error="RESULT_UNKNOWN", now=NOW
+    )
+    assert record.commerce_result is None and record.execution_error == "RESULT_UNKNOWN"
+
+
+def test_list_stuck_executing_finds_only_old_executing_rows(session):
+    old = add(session, refund("DM-1"), now=NOW - timedelta(hours=2))
+    add(session, refund("DM-2"), now=NOW - timedelta(minutes=1))  # too recent
+    done = add(session, refund("DM-3"), now=NOW - timedelta(hours=2))
+    repo.set_status(session, done, ActionStatus.EXECUTED, NOW - timedelta(hours=1))
+    add(session, refund("DM-4"), Decision.NEEDS_APPROVAL, now=NOW - timedelta(hours=2))
+    stuck = repo.list_stuck_executing(session, NOW - timedelta(minutes=30))
+    assert [r.id for r in stuck] == [old.id]
+
+
+def test_list_stuck_executing_is_oldest_first_and_limited(session):
+    newer = add(session, refund("DM-1"), now=NOW - timedelta(hours=1))
+    older = add(session, refund("DM-2"), now=NOW - timedelta(hours=3))
+    both = repo.list_stuck_executing(session, NOW)
+    assert [r.id for r in both] == [older.id, newer.id]
+    assert [r.id for r in repo.list_stuck_executing(session, NOW, limit=1)] == [older.id]
+
+
+def test_create_approval_keeps_the_case_summary(session):
+    pending = add(session, refund(), Decision.NEEDS_APPROVAL)
+    approval = repo.create_approval(session, pending, NOW, "Order: DM-10001.")
+    assert approval.case_summary == "Order: DM-10001."
+    other = add(session, refund("DM-2"), Decision.NEEDS_APPROVAL)
+    assert repo.create_approval(session, other, NOW).case_summary is None
+
+
 def test_create_approval_for_pending_request(session):
     record = add(session, refund(), Decision.NEEDS_APPROVAL)
     approval = repo.create_approval(session, record, NOW)

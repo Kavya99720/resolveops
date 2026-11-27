@@ -59,7 +59,9 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [ ] M5-3 Commerce idempotency keys on reshipments and courier tickets, new seed rows with NEW ids only, Commerce client write methods
 - [ ] M5-4 Evidence and proposal builder
 - [x] M5-4b Gateway safety fixes (written; ticked once pytest is confirmed): REMEDY_ALREADY_EXISTS hard deny blocks a second refund or reshipment with the same reason on an order (Evidence.active_remedies from agent.action_requests); a DUPLICATE_CHARGE reshipment is denied by the Gateway itself; must be done before M5-5
-- [ ] M5-5 ActionService, Executor, approvals
+- [ ] M5-5 ActionService, Executor, approvals (split in two)
+  - [ ] M5-5a migration for execution fields, repository functions, outcome.py, executor.py, ActionService.submit (written; ticked once pytest is confirmed)
+  - [ ] M5-5b approve and reject: lock the approval, rebuild FRESH evidence (exclude the action's own id) and re-run the Gateway; a hard DENY blocks the approval (action and approval REJECTED, note BLOCKED_BY_GATEWAY plus codes, audit APPROVAL_BLOCKED); double approve is a no-op; escalation approval is acknowledge-only. NOTE: on approve, rebuild the proposal from FRESH evidence with build_proposal; if the builder refuses or the fresh amount differs from the stored amount, block the approval (BLOCKED_BY_GATEWAY).
 - [ ] M5-6 Agent wiring (propose_action, list_my_requests, gate/act nodes, promise_check, prompts)
 - [ ] M5-7 Agent API (sessions, ops approvals, audit)
 - [ ] M5-8 Real-model action smoke

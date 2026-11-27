@@ -102,9 +102,10 @@ class ActionRequestRecord(Base):
     __table_args__ = (
         CheckConstraint("amount_paise IS NULL OR amount_paise > 0", name="amount_positive"),
         # A reshipment is goods worth money: it must carry its value (paise), because
-        # it counts towards the 30-day auto limit just like a refund.
+        # it counts towards the 30-day auto limit just like a refund. The one exception is a
+        # DENIED row for a proposal that code refused before any amount existed (M5-5).
         CheckConstraint(
-            "action_type <> 'REQUEST_RESHIPMENT' OR amount_paise IS NOT NULL",
+            "action_type <> 'REQUEST_RESHIPMENT' OR amount_paise IS NOT NULL OR status = 'DENIED'",
             name="reshipment_needs_amount",
         ),
         # UNIQUE only while the request is active (see ACTIVE_STATUSES).
@@ -133,6 +134,16 @@ class ActionRequestRecord(Base):
     idempotency_key: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Added in M5-5 (all optional, so older rows stay valid).
+    session_id: Mapped[str | None] = mapped_column(String(64))
+    policy_config_hash: Mapped[str | None] = mapped_column(String(64))
+    # The facts the Gateway saw: ids, amounts, statuses and times only (no names or contacts).
+    evidence: Mapped[dict | None] = mapped_column(JsonType)
+    # How the amount was worked out, and the items of a reshipment (code-made, never from the model).
+    details: Mapped[dict | None] = mapped_column(JsonType)
+    # What Commerce answered (ids, status, amount). execution_error is a short code, not text.
+    commerce_result: Mapped[dict | None] = mapped_column(JsonType)
+    execution_error: Mapped[str | None] = mapped_column(String(200))
 
 
 class ApprovalRecord(Base):
@@ -158,6 +169,8 @@ class ApprovalRecord(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_by: Mapped[str | None] = mapped_column(String(60))  # the X-Ops-User label
     note: Mapped[str | None] = mapped_column(Text)
+    # Written by code (see actions/proposals.py): codes, ids, amounts and dates only.
+    case_summary: Mapped[str | None] = mapped_column(Text)
 
 
 class AuditLogRecord(Base):

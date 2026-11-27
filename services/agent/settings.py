@@ -105,6 +105,45 @@ def load_llm_settings() -> LlmSettings:
     )
 
 
+DEFAULT_CORS_ORIGIN = "http://localhost:5173"  # the local React dev server (Vite)
+DEFAULT_DEMO_CUSTOMER_IDS = frozenset({1, 2, 3})  # the seeded demo customers
+
+
+@dataclass(frozen=True)
+class ApiSettings:
+    """Settings of the Agent API (M5-7).
+
+    ops_api_key is the demo-grade shared secret for the ops endpoints. Empty means ops is
+    switched off (the endpoints answer 503). It is hidden from repr() and never logged.
+    """
+
+    ops_api_key: str = field(repr=False)
+    cors_origin: str = DEFAULT_CORS_ORIGIN
+    demo_customer_ids: frozenset[int] = DEFAULT_DEMO_CUSTOMER_IDS
+
+
+def load_api_settings() -> ApiSettings:
+    """Read OPS_API_KEY, AGENT_CORS_ORIGIN and DEMO_CUSTOMER_IDS from the environment.
+
+    OPS_API_KEY is optional here (no key: ops answers 503). Raises RuntimeError, without
+    printing any value, for a bad AGENT_CORS_ORIGIN or DEMO_CUSTOMER_IDS.
+    """
+    load_dotenv()
+    origin = os.getenv("AGENT_CORS_ORIGIN", "").strip().rstrip("/") or DEFAULT_CORS_ORIGIN
+    if not origin.startswith(("http://", "https://")) or "*" in origin:
+        raise RuntimeError("AGENT_CORS_ORIGIN must be one http(s) origin, not a wildcard.")
+    raw_ids = os.getenv("DEMO_CUSTOMER_IDS", "").strip()
+    ids = DEFAULT_DEMO_CUSTOMER_IDS
+    if raw_ids:
+        parts = [part.strip() for part in raw_ids.split(",")]
+        if not all(part.isdigit() and int(part) > 0 for part in parts):
+            raise RuntimeError("DEMO_CUSTOMER_IDS must be positive whole numbers, comma separated.")
+        ids = frozenset(int(part) for part in parts)
+    return ApiSettings(
+        ops_api_key=os.getenv("OPS_API_KEY", ""), cors_origin=origin, demo_customer_ids=ids
+    )
+
+
 def load_settings() -> AgentSettings:
     """Read the settings from the environment.
 

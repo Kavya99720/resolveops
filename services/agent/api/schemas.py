@@ -1,0 +1,124 @@
+"""Request and response models of the Agent API. Every field is listed on purpose.
+
+Nothing here carries a secret (ops key, Groq key, Commerce key), tool output, customer names,
+contact details, or another customer's data. Requests refuse unknown fields (extra="forbid"),
+so a customer id or amount sent in a body is rejected.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class _Request(BaseModel):
+    """Base for request bodies: unknown fields are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Response(BaseModel):
+    """Base for response bodies."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# ---------- sessions and messages ----------
+
+
+class CreateSessionIn(_Request):
+    """The demo login: pick one of the demo customers."""
+
+    customer_id: int = Field(strict=True, gt=0)
+
+
+class SessionOut(_Response):
+    """The new session. The id is a random bearer token for chat only."""
+
+    session_id: str
+    customer_id: int
+
+
+class MessageIn(_Request):
+    """One customer message. There is no customer id here: it comes from the stored session."""
+
+    text: str = Field(max_length=5000)  # the 1000-char guard gives the friendly reply below this
+
+
+class MessageOut(_Response):
+    """The reply and how the turn ended (answered, clarify, step_cap, llm_cap, llm_down)."""
+
+    reply: str
+    ended_reason: str
+
+
+# ---------- ops ----------
+
+
+class AuditEntryOut(_Response):
+    """One audit row. The payload holds codes, ids, amounts and statuses only."""
+
+    id: int
+    ts: datetime
+    actor: str
+    event: str
+    entity: str
+    action_request_id: int | None
+    session_id: str | None
+    turn_id: str | None
+    customer_id: int | None
+    payload: dict[str, Any]
+
+
+class ApprovalSummaryOut(_Response):
+    """One approval and the action it is about."""
+
+    approval_id: int
+    status: str
+    requested_at: datetime
+    decided_at: datetime | None
+    decided_by: str | None
+    action_request_id: int
+    customer_id: int
+    action_type: str
+    order_id: str | None
+    amount_paise: int | None
+    amount: str | None
+    reason: str | None
+    reason_codes: list[str]
+    action_status: str
+
+
+class ApprovalDetailOut(ApprovalSummaryOut):
+    """The summary plus what the reviewer needs: the case summary, evidence and audit history."""
+
+    case_summary: str | None
+    note: str | None
+    evidence: dict[str, Any] | None  # the facts of THIS action's own order (no names, no contacts)
+    audit: list[AuditEntryOut]
+
+
+class DecisionIn(_Request):
+    """An optional note from the operator."""
+
+    note: str | None = Field(default=None, max_length=500)
+
+
+class DecisionOut(_Response):
+    """What an approve or deny did.
+
+    already_decided: the approval had been decided before this call (nothing was changed).
+    blocked: the system rules stopped the approval (both rows REJECTED).
+    message is a sentence written by code.
+    """
+
+    approval_id: int
+    approval_status: str
+    action_status: str
+    already_decided: bool
+    blocked: bool
+    outcome_kind: str
+    reason_codes: list[str]
+    message: str

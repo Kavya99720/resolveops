@@ -45,6 +45,11 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 - [ ] The model is not repeatable, so M7 runs each scenario 3 times
 - [ ] Add turn_id to tool and LLM records for tracing
 
+### Security notes for the Agent API (M5-7)
+- The demo login (POST /api/sessions) is open by design: anyone who can reach the API may pick any demo customer. Demo-grade only.
+- Ops auth is a shared OPS_API_KEY plus an X-Ops-User label: demo-grade, NOT production (no per-user identity, no rotation, no lockout).
+- M6 ops UI: the operator must TYPE the ops key into the console (kept in memory only). The key must NEVER be bundled into the frontend (no JS constant, no Vite env variable, not in the repo).
+
 ### Backlog (before M5-8 and M7)
 - [ ] Reset strategy for repeatable action tests (audit_log is append-only and action_requests are FK-linked, so truncate is not possible; options: separate test DB or a schema recreated by alembic downgrade/upgrade); needed before M5-8 and M7
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from services.agent.db.models import (
@@ -372,6 +372,24 @@ def create_approval(
     return approval
 
 
+def get_approval(session: Session, approval_id: int) -> ApprovalRecord | None:
+    """Return one approval by id (no lock, for reading), or None."""
+    return session.get(ApprovalRecord, approval_id)
+
+
+def list_approvals(
+    session: Session, status: ApprovalStatus | None = None, limit: int = 50
+) -> list[tuple[ApprovalRecord, ActionRequestRecord]]:
+    """Approvals with their action requests, newest first. status=None means every status."""
+    stmt = select(ApprovalRecord, ActionRequestRecord).join(
+        ActionRequestRecord, ActionRequestRecord.id == ApprovalRecord.action_request_id
+    )
+    if status is not None:
+        stmt = stmt.where(ApprovalRecord.status == status)
+    stmt = stmt.order_by(ApprovalRecord.requested_at.desc(), ApprovalRecord.id.desc()).limit(limit)
+    return [(approval, record) for approval, record in session.execute(stmt)]
+
+
 def get_approval_for_update(session: Session, approval_id: int) -> ApprovalRecord | None:
     """Return one approval and lock its row until the transaction ends (SELECT ... FOR UPDATE).
 
@@ -443,6 +461,28 @@ def append_audit(
     session.add(row)
     session.flush()
     return row
+
+
+def list_audit_for_action(
+    session: Session, record: ActionRequestRecord, limit: int = 200
+) -> list[AuditLogRecord]:
+    """The audit history of one action request, oldest first.
+
+    Rows linked to the action, plus the same turn's earlier rows that were written before the
+    action row existed (for example PROPOSAL_RECEIVED has no action id yet).
+    """
+    match = AuditLogRecord.action_request_id == record.id
+    if record.session_id and record.turn_id:
+        match = or_(
+            match,
+            and_(
+                AuditLogRecord.action_request_id.is_(None),
+                AuditLogRecord.session_id == record.session_id,
+                AuditLogRecord.turn_id == record.turn_id,
+            ),
+        )
+    stmt = select(AuditLogRecord).where(match).order_by(AuditLogRecord.ts, AuditLogRecord.id)
+    return list(session.scalars(stmt.limit(limit)))
 
 
 def list_audit_by_session(

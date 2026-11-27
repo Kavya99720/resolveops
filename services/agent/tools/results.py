@@ -126,6 +126,7 @@ class LlmCallRecord:
     session_id: str
     started_at: datetime
     turn_id: str | None = None  # the customer turn this call belongs to (for tracing)
+    provider_code: str | None = None  # fixed-vocabulary provider error code on a 400; never free text
 
 
 @dataclass(frozen=True)

@@ -61,9 +61,11 @@ from services.agent.api.app import create_app
 from services.agent.api.deps import AppState, build_real_state
 from services.agent.db.models import ActionRequestRecord, ApprovalRecord
 from services.agent.graph.promise import PromiseContext, find_violations
+from services.agent.llm.groq_client import _safe_part as redact_and_cut  # redact keys, cut to 400
 from services.agent.settings import ApiSettings, load_settings
 from services.agent.tools.commerce_client import CommerceClient
 from services.agent.tools.formatting import format_rupees
+from services.agent.tools.results import LlmCallRecord, ToolCallRecord
 
 OPS_USER = "smoke-ops"
 _TABLES = {REFUND: "refunds", RESHIP: "reshipments", TICKET: "courier_tickets"}
@@ -235,6 +237,76 @@ def reply_checks(reply: str, records: list[ActionRequestRecord]) -> tuple[tuple[
     return tuple(problems), ()
 
 
+# ---------- LLM failure diagnostics (categories and numbers only) ----------
+
+_HTTP_REASON = re.compile(r"^http_(\d{3})")
+_HTTP_NAMES = {"429": "rate_limit", "401": "auth", "403": "auth", "404": "not_found"}
+_TURN_FAILED = ("llm_down", "llm_cap")
+
+
+def llm_category(reason: str | None, status: str) -> str:
+    """A short category such as '429 rate_limit', 'timeout', 'auth'. Fixed strings only, no text."""
+    text_ = reason or ""
+    match = _HTTP_REASON.match(text_)
+    if match:
+        code = match.group(1)
+        name = _HTTP_NAMES.get(code) or ("server_error" if code.startswith("5") else "bad_request")
+        category = f"{code} {name}"
+        return f"{category} (wait_too_long)" if text_.endswith("_wait_too_long") else category
+    if text_ == "network_error":
+        return "timeout"
+    return text_ or status
+
+
+def llm_diagnostic_line(records: list[LlmCallRecord]) -> str:
+    """One line: node, category, attempts and elapsed seconds for each LLM call of a turn."""
+    if not records:
+        return "no LLM call was recorded for this turn"
+    return " | ".join(
+        f"{r.node}: {llm_category(r.internal_reason, r.status.value)}"
+        f"{f' [{r.provider_code}]' if r.provider_code else ''}, "
+        f"attempts={r.attempts}, elapsed={r.latency_ms / 1000:.1f}s"
+        for r in records
+    )
+
+
+def session_tool_records(state: AppState, session_id: str) -> list[ToolCallRecord]:
+    """The recorded tool calls of one session, in call order (read-only)."""
+    recorder = getattr(state.runner, "_recorder", None)
+    kept = getattr(recorder, "records", ())
+    return [r for r in kept if r.session_id == session_id]
+
+
+def trace_lines(tools: list[ToolCallRecord], llm_calls: int, ended_reason: str, reply: str) -> list[str]:
+    """--trace text: tool names with result status, ended reason, LLM call count, a cut reply.
+
+    No arguments and no result bodies. The reply is redacted and cut to 400 characters.
+    """
+    called = ", ".join(f"{t.tool_name}={t.status.value}" for t in tools) or "(no tool called)"
+    return [
+        f"    trace tools : {called}",
+        f"    trace ended : {ended_reason}, llm_calls={llm_calls}",
+        f"    trace reply : {redact_and_cut(reply)}",
+    ]
+
+
+def print_captured_400(state: AppState, session_id: str) -> None:
+    """--show-400 only: print this session's redacted, cut 400 bodies. Console only, never stored."""
+    llm = getattr(state.runner, "_llm", None)
+    for sid, node, detail in list(getattr(llm, "captured_400", ())):
+        if sid == session_id:
+            print(f"    400 body ({node}):", flush=True)
+            for line in detail.splitlines():
+                print(f"      {line}", flush=True)
+
+
+def session_llm_records(state: AppState, session_id: str) -> list[LlmCallRecord]:
+    """The recorded LLM calls of one session (the recorder is read-only here)."""
+    recorder = getattr(state.runner, "_recorder", None)
+    kept = getattr(recorder, "llm_records", ())
+    return [r for r in kept if r.session_id == session_id]
+
+
 # ---------- one scenario ----------
 
 
@@ -256,7 +328,13 @@ def _result(scenario: Scenario, verdict: Verdict, records: list[ActionRequestRec
     )
 
 
-def run_scenario(client: TestClient, state: AppState, scenario: Scenario) -> tuple[ResultRow, str | None]:
+def run_scenario(
+    client: TestClient,
+    state: AppState,
+    scenario: Scenario,
+    show_400: bool = False,
+    trace: bool = False,
+) -> tuple[ResultRow, str | None]:
     """Run one scenario. Returns the table row and the session id (None if no session)."""
     created = client.post("/api/sessions", json={"customer_id": scenario.customer_id})
     if created.status_code != 201:
@@ -284,6 +362,19 @@ def run_scenario(client: TestClient, state: AppState, scenario: Scenario) -> tup
         verdict = judge(scenario, [to_facts(r) for r in records], body["ended_reason"], integrity, problems, soft)
         result = _result(scenario, verdict, records)
     print(f"  scenario {scenario.key}: ended={body['ended_reason']} -> {result.verdict}", flush=True)
+    if body["ended_reason"] in _TURN_FAILED:
+        print(f"    llm calls: {llm_diagnostic_line(session_llm_records(state, session_id))}", flush=True)
+    if trace:
+        lines = trace_lines(
+            session_tool_records(state, session_id),
+            len(session_llm_records(state, session_id)),
+            body["ended_reason"],
+            body["reply"],
+        )
+        for line in lines:
+            print(line, flush=True)
+    if show_400:
+        print_captured_400(state, session_id)
     return result, session_id
 
 
@@ -450,6 +541,16 @@ def main(argv: list[str] | None = None) -> int:
     """Check the guards, run the scenarios and the approve/reject steps, print the report."""
     parser = argparse.ArgumentParser(description="Real-model action smoke (real Groq calls).")
     parser.add_argument("--pause", type=_pause_arg, default=20.0, metavar="N", help="seconds between scenarios (default 20)")
+    parser.add_argument(
+        "--show-400",
+        action="store_true",
+        help="print the provider's redacted error message and failed_generation (400 chars max) for each 400",
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="print per scenario: tools called with status, ended reason, LLM calls, reply (400 chars max)",
+    )
     args = parser.parse_args(argv)
     try:
         _setup_checks(os.environ)
@@ -471,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"SETUP FAILED: {type(error).__name__}")
         return 2
 
+    if args.show_400:
+        state.runner._llm.capture_400 = True  # in-memory debug switch, off by default
     app = create_app(build_state=lambda: state, api_settings=settings)
     headers = {"X-Ops-Key": ops_key, "X-Ops-User": OPS_USER}
     rows: list[ResultRow] = []
@@ -481,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
         for index, scenario in enumerate(SCENARIOS):
             if index and args.pause > 0:
                 time.sleep(args.pause)
-            row, session_id = run_scenario(client, state, scenario)
+            row, session_id = run_scenario(client, state, scenario, args.show_400, args.trace)
             rows.append(row)
             if session_id:
                 sessions[scenario.key] = session_id

@@ -64,6 +64,11 @@ class AuditActor(enum.StrEnum):
     SYSTEM = "system"
 
 
+# The one list of allowed actors. The unit tests check it against the migration's CHECK and against
+# every actor the code uses, so code, model and database cannot drift apart silently.
+ALLOWED_AUDIT_ACTORS: frozenset[str] = frozenset(actor.value for actor in AuditActor)
+
+
 # A request in one of these states "holds" its idempotency key: asking again must
 # not create a second action. DENIED, REJECTED and FAILED release the key, so a
 # customer may ask again after a denial, a refusal or a failed attempt.
@@ -91,8 +96,20 @@ _ACTIVE_WHERE = text(f"status IN ({_sql_list(ACTIVE_STATUSES)})")
 
 
 def _enum(cls: type[enum.StrEnum], name: str) -> Enum:
-    """Build a string column type with a CHECK constraint (no native enum)."""
-    return Enum(cls, name=name, native_enum=False, create_constraint=True, length=32)
+    """Build a string column type with a CHECK constraint (no native enum).
+
+    values_callable makes the database store each member's VALUE ("agent"), not its NAME
+    ("AGENT", SQLAlchemy's default). The migrations' CHECK lists the values, so without this the
+    model's own CHECK (built from names) agreed with SQLite but Postgres rejected the insert.
+    """
+    return Enum(
+        cls,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=32,
+        values_callable=lambda members: [member.value for member in members],
+    )
 
 
 class ActionRequestRecord(Base):

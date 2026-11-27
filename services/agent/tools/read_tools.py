@@ -18,9 +18,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, WithJsonSchema, field_validator
 
 from services.agent.actions.outcome import outcome_for_record
 from services.agent.actions.proposals import ProposalInput
@@ -102,6 +102,19 @@ class SearchPolicyArgs(_Args):
     query: str  # length is checked in search_policy so the error is invalid_input
 
 
+_ACTION_TYPE_SCHEMA: dict[str, Any] = {
+    "type": "string",
+    "description": "The action to propose. Exactly one of (UPPER_CASE): "
+    + ", ".join(a.value for a in ActionType)
+    + ".",
+}
+_REASON_SCHEMA: dict[str, Any] = {
+    "type": "string",
+    "description": "Why (needed for a refund or reshipment; leave it out otherwise). Exactly one of "
+    "(UPPER_CASE): " + ", ".join(r.value for r in RequestReason) + ".",
+}
+
+
 class ProposeActionArgs(_Args):
     """Propose one action for the customer's order. Only propose; the system decides."""
 
@@ -110,10 +123,21 @@ class ProposeActionArgs(_Args):
     # by extra="forbid" below.
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    action_type: ActionType
+    # The schema SENT TO THE MODEL shows these two as plain strings (WithJsonSchema), so the provider
+    # does not reject a case difference. Our own validation below is still strict: after a
+    # case/spacing clean-up the value must be exactly one real enum member.
+    action_type: Annotated[ActionType, WithJsonSchema(_ACTION_TYPE_SCHEMA)]
     order_id: str | None = None
-    reason: RequestReason | None = None
+    reason: Annotated[RequestReason | None, WithJsonSchema(_REASON_SCHEMA)] = None
     refund_id: int | None = Field(default=None, strict=True, gt=0)
+
+    @field_validator("action_type", "reason", mode="before")
+    @classmethod
+    def _clean_case_and_spacing(cls, value: Any) -> Any:
+        """Strip, upper-case and turn spaces/hyphens into underscores. Nothing else is guessed."""
+        if isinstance(value, str):
+            return value.strip().upper().replace(" ", "_").replace("-", "_")
+        return value
 
 
 _UNTRUSTED = (
@@ -186,8 +210,8 @@ TOOL_SPECS: list[tuple[str, str, type[BaseModel]]] = [
     ),
     (
         "propose_action",
-        "Propose ONE action for the customer's order: request_refund, request_reshipment, "
-        "retry_failed_refund, create_courier_ticket or escalate_to_human. You only propose; the "
+        "Propose ONE action for the customer's order: REQUEST_REFUND, REQUEST_RESHIPMENT, "
+        "RETRY_FAILED_REFUND, CREATE_COURIER_TICKET or ESCALATE_TO_HUMAN. You only propose; the "
         "system decides and acts. Give the action type, the order id, the reason code "
         "(NOT_RECEIVED, PARTIAL_DELIVERY, DUPLICATE_CHARGE, RETURNED_TO_ORIGIN or OTHER, needed "
         "for a refund or reshipment) and, for a retry only, the refund id. "
@@ -570,10 +594,12 @@ class ReadTools:
         This never calls ActionService, the Gateway or any Commerce write. The only network
         call is the ownership read. A second proposal in the same turn is not accepted.
         """
+        # Raw values go to ProposeActionArgs, which cleans case/spacing and then validates strictly:
+        # an unknown value becomes an invalid_input result (no proposal), not an exception.
         args = {
-            "action_type": ActionType(action_type).value,
+            "action_type": getattr(action_type, "value", action_type),
             "order_id": order_id,
-            "reason": None if reason is None else RequestReason(reason).value,
+            "reason": getattr(reason, "value", reason),
             "refund_id": refund_id,
         }
         return self._run("propose_action", args, ProposeActionArgs, self._propose_action)

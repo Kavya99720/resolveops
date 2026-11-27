@@ -482,3 +482,71 @@ def test_list_my_requests_without_a_database_is_unavailable(cfg) -> None:
 
 def test_outcome_kind_values_used_here_exist() -> None:
     assert OutcomeKind.REFUND_INITIATED.value == "REFUND_INITIATED"
+
+
+# ---------- case and spacing of action_type / reason ----------
+
+
+@pytest.mark.parametrize(
+    "raw", ["request_refund", "Request-Refund", " request refund ", "REQUEST_REFUND"]
+)
+def test_case_and_spacing_of_action_type_are_normalised(raw) -> None:
+    from services.agent.gateway.models import RequestReason
+    from services.agent.tools.read_tools import ProposeActionArgs
+
+    parsed = ProposeActionArgs.model_validate(
+        {"action_type": raw, "order_id": ORDER_ID, "reason": "not-received"}
+    )
+    assert parsed.action_type is ActionType.REQUEST_REFUND
+    assert parsed.reason is RequestReason.NOT_RECEIVED
+
+
+def test_a_lowercase_call_from_the_model_makes_a_real_proposal(cfg) -> None:
+    lowercase = {"action_type": "request_refund", "order_id": ORDER_ID, "reason": "not_received"}
+    agent, _ = propose_turn(cfg, lowercase)
+    assert json.loads(tool_message_contents(agent, 1)[0]) == PROPOSAL_RECEIVED_VIEW
+    stored = rows(agent)
+    assert len(stored) == 1 and str(stored[0].action_type) == "REQUEST_REFUND"
+
+
+@pytest.mark.parametrize(
+    "bad", [{"action_type": "refund_all"}, {"action_type": "REQUEST_REFUND", "reason": "lost it"}]
+)
+def test_an_unknown_value_is_rejected_with_no_proposal_and_no_http(cfg, bad) -> None:
+    args = {"order_id": ORDER_ID, "reason": "NOT_RECEIVED", **bad}
+    agent, _ = propose_turn(cfg, args)
+    assert tool_message_contents(agent, 1) == [INVALID_JSON]
+    assert rows(agent) == [] and audit_rows(agent) == []
+    assert agent.shop.paths == [] and agent.shop.writes == []
+
+
+def test_the_direct_tool_call_rejects_an_unknown_value_without_raising() -> None:
+    shop = Shop()
+    client = make_commerce(shop)
+    try:
+        ctx = ToolContext(CUSTOMER_1, client, FakeSearcher(), NOW, ListRecorder(), "turn-1")
+        tools = ReadTools(ctx)
+        result = tools.propose_action("refund_all", ORDER_ID, "NOT_RECEIVED")
+    finally:
+        client.close()
+    assert result.view == error_view(ToolStatus.INVALID_INPUT)
+    assert tools.take_proposal() is None and shop.paths == []
+
+
+def test_the_schema_sent_to_the_model_has_plain_strings_for_action_type_and_reason() -> None:
+    from services.agent.llm.groq_client import tool_schemas
+
+    schema = next(
+        s["function"]["parameters"]
+        for s in tool_schemas(TOOL_SPECS)
+        if s["function"]["name"] == "propose_action"
+    )
+    dumped = json.dumps(schema)
+    assert "enum" not in dumped and "$ref" not in dumped and "$defs" not in schema
+    assert "customer_id" not in dumped
+    for name in ("action_type", "reason"):
+        assert schema["properties"][name]["type"] == "string"
+    description = schema["properties"]["action_type"]["description"]
+    assert all(member.value in description for member in ActionType)
+    assert schema["required"] == ["action_type"]
+    assert schema["additionalProperties"] is False

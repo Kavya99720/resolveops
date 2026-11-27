@@ -8,6 +8,7 @@ exception text, URLs or the API key to the model or the customer.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -30,6 +31,7 @@ from services.agent.actions.outcome import (
 )
 from services.agent.actions.proposals import ProposalInput
 from services.agent.actions.service import ActionService
+from services.agent.error_info import log_summary
 from services.agent.llm.groq_client import LlmError, LlmTurn
 from services.agent.prompts.system import INVESTIGATE_PROMPT, RESPOND_PROMPT, with_today
 from services.agent.tools.formatting import normalize_order_id
@@ -46,6 +48,8 @@ from services.agent.tools.results import (
 from .promise import compose_reply, context_from_results
 from .promise import promise_check as check_promise
 from .state import AgentState, EndedReason
+
+log = logging.getLogger("services.agent.graph")
 
 CAP_MESSAGE = "I couldn't finish checking this. Please try again, or contact DemoMart support."
 DOWN_MESSAGE = "I'm having trouble right now. Please try again in a minute."
@@ -267,7 +271,9 @@ class AgentNodes:
                 state["session"].customer_id,
                 proposal,
             )
-        except Exception:  # noqa: BLE001 - no error text may reach the model or the customer
+        except Exception as exc:  # noqa: BLE001 - no error text may reach the model or the customer
+            # Class names and code locations only: never the message, arguments, SQL or parameters.
+            log.error("gate: ActionService.submit failed: %s", log_summary(exc))
             self._db.rollback()
             # We cannot know whether anything was carried out, so we promise nothing.
             return ActionOutcome(kind=OutcomeKind.IN_PROGRESS, message=IN_PROGRESS_MESSAGE)

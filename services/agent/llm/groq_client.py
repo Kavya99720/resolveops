@@ -13,6 +13,7 @@ contain the provider's error text, a URL, a header or the API key.
 from __future__ import annotations
 
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -27,6 +28,27 @@ from services.agent.settings import LlmSettings
 from services.agent.tools.results import LlmCallRecord, LlmStatus, Recorder
 
 RATE_WINDOW_S = 60.0
+DETAIL_MAX_CHARS = 400
+MAX_CAPTURED_400 = 50
+
+# The only provider error codes/types that may be written to a record. Anything else is "other".
+PROVIDER_CODES = frozenset(
+    {
+        "tool_use_failed",
+        "json_validate_failed",
+        "invalid_request_error",
+        "context_length_exceeded",
+        "model_not_found",
+        "model_decommissioned",
+        "invalid_api_key",
+        "rate_limit_exceeded",
+    }
+)
+# Known key prefixes, then any bare run of 32+ of [A-Za-z0-9_-]. Quotes, braces, colons, commas and
+# spaces end a run, so a compact JSON tool call stays readable.
+_KEY_LIKE = re.compile(
+    r"Bearer\s+[A-Za-z0-9._~+/=-]+|gsk_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]+|AIza[A-Za-z0-9_-]+|[A-Za-z0-9_-]{32,}"
+)
 
 _SAFE_MESSAGES: dict[LlmStatus, str] = {
     LlmStatus.RATE_LIMITED: "The language model is busy (rate limited).",
@@ -42,11 +64,20 @@ _SAFE_MESSAGES: dict[LlmStatus, str] = {
 class LlmError(Exception):
     """A failed LLM call. The text is fixed and safe; `reason` is for records only."""
 
-    def __init__(self, status: LlmStatus, reason: str, attempts: int = 0) -> None:
+    def __init__(
+        self,
+        status: LlmStatus,
+        reason: str,
+        attempts: int = 0,
+        provider_code: str | None = None,
+        detail: str | None = None,
+    ) -> None:
         super().__init__(_SAFE_MESSAGES[status])
         self.status = status
         self.reason = reason
         self.attempts = attempts
+        self.provider_code = provider_code  # fixed vocabulary; goes into the record
+        self.detail = detail  # redacted, truncated 400 body; in memory only, never recorded
 
 
 class Runnable(Protocol):
@@ -180,6 +211,43 @@ def classify_error(exc: BaseException) -> tuple[LlmStatus, str, bool]:
     return LlmStatus.UNAVAILABLE, "unexpected_error", False
 
 
+def _error_body(exc: BaseException) -> dict[str, Any]:
+    """The provider's error object ({"message", "type", "code", "failed_generation"}) or {}."""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        inner = body.get("error", body)
+        if isinstance(inner, dict):
+            return inner
+    return {}
+
+
+def provider_code(exc: BaseException) -> str | None:
+    """A fixed-vocabulary code for a provider error: the body's code or type if allowed, else "other"."""
+    body = _error_body(exc)
+    values = [body.get("code"), body.get("type")]
+    for value in values:
+        if isinstance(value, str) and value in PROVIDER_CODES:
+            return value
+    return "other" if any(isinstance(v, str) and v for v in values) else None
+
+
+def _safe_part(value: Any) -> str:
+    """Redact key-like strings, then cut to DETAIL_MAX_CHARS (in this order, so no key survives a cut)."""
+    text = value if isinstance(value, str) else ""
+    return _KEY_LIKE.sub("[redacted]", text)[:DETAIL_MAX_CHARS]
+
+
+def provider_detail(exc: BaseException) -> str | None:
+    """Message and failed_generation of a provider error, redacted and cut. For --show-400 only."""
+    body = _error_body(exc)
+    parts = [
+        f"{name}: {_safe_part(body.get(name))}"
+        for name in ("message", "failed_generation")
+        if isinstance(body.get(name), str) and body.get(name)
+    ]
+    return "\n".join(parts) or None
+
+
 def _usage(message: AIMessage) -> tuple[int | None, int | None]:
     """Token counts from a message, when the provider reported them."""
     usage = getattr(message, "usage_metadata", None) or {}
@@ -248,6 +316,9 @@ class LlmClient:
         self._jitter = jitter
         self._now = now
         self._limiter = RateLimiter(settings.requests_per_minute, clock, sleep)
+        # Debug only (off by default): when on, 400 bodies are kept in memory as (session, node, text).
+        self.capture_400 = False
+        self.captured_400: deque[tuple[str, str, str]] = deque(maxlen=MAX_CAPTURED_400)
 
     def __repr__(self) -> str:
         """Show the model name only; never the key."""
@@ -293,11 +364,16 @@ class LlmClient:
                 raise LlmError(error.status, error.reason, attempts) from None
             attempts += 1
             failure: tuple[LlmStatus, str, bool, float | None] | None = None
+            code: str | None = None
+            detail: str | None = None
             try:
                 result = self._runnable(with_tools, truncated_once).invoke(messages)
             except Exception as exc:  # noqa: BLE001 - mapped below; its text is never kept
                 status, reason, retryable = classify_error(exc)
                 failure = (status, reason, retryable, _retry_after_s(exc))
+                if _status_code(exc) == 400:
+                    code = provider_code(exc)
+                    detail = provider_detail(exc) if self.capture_400 else None
             else:
                 if not isinstance(result, AIMessage):
                     raise LlmError(LlmStatus.BAD_RESPONSE, "not_a_message", attempts)
@@ -310,7 +386,7 @@ class LlmClient:
 
             status, reason, retryable, retry_after = failure
             if not retryable or network_retries >= cfg.max_retries:
-                raise LlmError(status, reason, attempts)
+                raise LlmError(status, reason, attempts, code, detail)
             wait = self._retry_wait(network_retries, retry_after)
             if wait > cfg.retry_max_wait_s:
                 raise LlmError(status, f"{reason}_wait_too_long", attempts)
@@ -380,9 +456,12 @@ class LlmTurn:
                 session_id=self._session_id,
                 started_at=started_at,
                 turn_id=self._turn_id,
+                provider_code=failure.provider_code if failure else None,
             )
         )
         if failure is not None:
+            if failure.detail and client.capture_400:
+                client.captured_400.append((self._session_id, node, failure.detail))
             raise failure
         assert message is not None
         return message

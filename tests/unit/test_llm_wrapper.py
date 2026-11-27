@@ -654,3 +654,86 @@ def test_list_recorder_keeps_tool_and_llm_records_apart() -> None:
     recorder = ListRecorder()
     assert recorder.records == [] and recorder.llm_records == []
     assert ToolStatus.OK.value == "ok"  # tool record side is unchanged
+
+
+# ---------- provider 400 diagnostics ----------
+
+
+def bad_request(body: dict[str, Any] | None, status: int = 400) -> Exception:
+    """A fake provider error with a Groq-shaped body."""
+    error = http_error(status)
+    error.body = body  # type: ignore[attr-defined]
+    return error
+
+
+GROQ_400 = {
+    "error": {
+        "message": "Failed to call a function. See failed_generation. key gsk_ABCDEF1234567890",
+        "type": "invalid_request_error",
+        "code": "tool_use_failed",
+        "failed_generation": (
+            '<function=propose_action>{"action_type":"REQUEST_REFUND","order_id":"DM-10001",'
+            '"reason":"NOT_RECEIVED"} </function> '
+        )
+        * 6,
+    }
+}
+
+
+def test_400_records_only_a_fixed_provider_code() -> None:
+    run = make([bad_request(GROQ_400)])
+    with pytest.raises(LlmError) as raised:
+        run.turn.call(MESSAGES, node="investigate")
+    record = run.recorder.llm_records[0]
+    assert record.provider_code == "tool_use_failed"
+    assert raised.value.detail is None  # capture is off by default
+    assert not run.client.captured_400
+    assert "gsk_" not in repr(record) and "failed_generation" not in repr(record)
+
+
+def test_unknown_or_missing_codes_and_other_statuses() -> None:
+    odd = {"error": {"code": "something_new_and_free_text", "message": "m"}}
+    for body, status, expected in [(odd, 400, "other"), (None, 400, None), (GROQ_400, 429, None)]:
+        run = make([bad_request(body, status)], max_retries=0)
+        with pytest.raises(LlmError):
+            run.turn.call(MESSAGES, node="n")
+        assert run.recorder.llm_records[0].provider_code == expected
+
+
+def test_capture_400_keeps_a_redacted_cut_body_in_memory_only() -> None:
+    run = make([bad_request(GROQ_400)])
+    run.client.capture_400 = True
+    with pytest.raises(LlmError) as raised:
+        run.turn.call(MESSAGES, node="investigate")
+    detail = raised.value.detail
+    assert detail is not None and "gsk_ABCDEF" not in detail and "[redacted]" in detail
+    message_part, generation_part = detail.split("\nfailed_generation: ")
+    assert len(generation_part) == 400
+    assert '{"action_type":"REQUEST_REFUND","order_id":"DM-10001","reason":"NOT_RECEIVED"}' in generation_part
+    assert run.client.captured_400[0] == ("sess-1", "investigate", detail)
+    assert detail not in repr(run.recorder.llm_records[0])
+    assert detail not in str(raised.value)
+
+
+def test_redaction_hides_keys_and_long_runs_but_keeps_json_and_cuts_after_redacting() -> None:
+    from services.agent.llm.groq_client import provider_detail
+
+    json_part = '{"action_type":"REQUEST_REFUND","order_id":"DM-10001","reason":"NOT_RECEIVED"}'
+    run_40 = "Q9" * 20  # a 40-character alphanumeric run
+    filler = (json_part + " " + "a " * 200)[:389] + " "  # 390 characters, the last one a space
+    body = {
+        "error": {
+            "message": f"key gsk_SECRET123 and Bearer abc.def-123 and sk-live_999 and AIzaSyABC_def {run_40}",
+            "failed_generation": filler + run_40 + " tail",
+        }
+    }
+    detail = provider_detail(bad_request(body))
+    assert detail is not None
+    message_part, generation_part = detail.split("\nfailed_generation: ")
+    for secret in ("gsk_SECRET123", "abc.def-123", "sk-live_999", "AIzaSyABC_def", run_40):
+        assert secret not in message_part
+    assert message_part.count("[redacted]") == 5
+    assert json_part in generation_part  # the JSON stays readable
+    assert len(generation_part) == 400
+    # redact first, then cut: the 40-character run became "[redacted]" (10 chars) at positions 390-399
+    assert generation_part.endswith(" [redacted]") and "Q9" not in generation_part

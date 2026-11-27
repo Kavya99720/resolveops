@@ -54,7 +54,7 @@ _MESSAGES: dict[ReasonCode, str] = {
         "This refund is not in a state where it can be retried."
     ),
     ReasonCode.ALREADY_REFUNDED: (
-        "A refund for this order has already been completed."
+        "A refund for this order has already been started."
     ),
     ReasonCode.RETRY_NEW_DESTINATION: (
         "Refunds can only go back to the original payment method."

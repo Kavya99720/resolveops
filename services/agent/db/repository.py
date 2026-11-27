@@ -372,6 +372,41 @@ def create_approval(
     return approval
 
 
+def get_approval_for_update(session: Session, approval_id: int) -> ApprovalRecord | None:
+    """Return one approval and lock its row until the transaction ends (SELECT ... FOR UPDATE).
+
+    The lock stops two people deciding the same approval at once. SQLite ignores it.
+    """
+    stmt = select(ApprovalRecord).where(ApprovalRecord.id == approval_id).with_for_update()
+    return session.scalars(stmt).first()
+
+
+def decide_approval(
+    session: Session,
+    approval: ApprovalRecord,
+    *,
+    status: ApprovalStatus,
+    decided_by: str,
+    note: str | None,
+    now: datetime,
+) -> ApprovalRecord:
+    """Record the human decision. Only a PENDING approval can be decided (once).
+
+    Raises InvalidTransitionError for a decided approval, or a status that is not
+    APPROVED or REJECTED. Does not commit.
+    """
+    if approval.status != ApprovalStatus.PENDING:
+        raise InvalidTransitionError("This approval has already been decided.")
+    if status not in (ApprovalStatus.APPROVED, ApprovalStatus.REJECTED):
+        raise InvalidTransitionError("An approval can only become APPROVED or REJECTED.")
+    approval.status = status
+    approval.decided_by = decided_by
+    approval.decided_at = now
+    approval.note = note
+    session.flush()
+    return approval
+
+
 # ---------- audit log ----------
 
 

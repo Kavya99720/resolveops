@@ -64,22 +64,22 @@ Files: `scripts/smoke_env.py` (reset, check), `scripts/action_smoke.py` (the run
 - [x] Reset strategy for repeatable action tests (audit_log is append-only and action_requests are FK-linked, so truncate is not possible). Done: a separate `returnpilot_smoke` database with `scripts/smoke_env.py reset/check` works.
 
 ## M5 – Actions and safety
-- [ ] Action tools through the Gateway
+- [x] Action tools through the Gateway
   - Note: write tools must run the ownership gate before POST /refunds/{id}/retry (the Commerce endpoint has no ownership check).
-- [ ] Approval requests, audit log, idempotency
-- [ ] Input guard and promise check
-- [ ] Agent API endpoints
+- [x] Approval requests, audit log, idempotency
+- [x] Input guard and promise check
+- [x] Agent API endpoints
 
 ### M5 plan (approved)
-- [ ] M5-0 turn_id on tool and LLM records
-- [ ] M5-1 Gateway changes (refund_id in key, RETURNED_TO_ORIGIN reason and rule, GPS NEEDS_APPROVAL rule, customer-safe reason messages)
-- [ ] M5-2 Agent DB (action_requests, approvals, audit_log, partial unique index, append-only trigger, Alembic for schema agent)
-- [ ] M5-3 Commerce idempotency keys on reshipments and courier tickets, new seed rows with NEW ids only, Commerce client write methods
-- [ ] M5-4 Evidence and proposal builder
+- [x] M5-0 turn_id on tool and LLM records
+- [x] M5-1 Gateway changes (refund_id in key, RETURNED_TO_ORIGIN reason and rule, GPS NEEDS_APPROVAL rule, customer-safe reason messages)
+- [x] M5-2 Agent DB (action_requests, approvals, audit_log, partial unique index, append-only trigger, Alembic for schema agent)
+- [x] M5-3 Commerce idempotency keys on reshipments and courier tickets, new seed rows with NEW ids only, Commerce client write methods
+- [x] M5-4 Evidence and proposal builder
 - [x] M5-4b Gateway safety fixes (written; ticked once pytest is confirmed): REMEDY_ALREADY_EXISTS hard deny blocks a second refund or reshipment with the same reason on an order (Evidence.active_remedies from agent.action_requests); a DUPLICATE_CHARGE reshipment is denied by the Gateway itself; must be done before M5-5
-- [ ] M5-5 ActionService, Executor, approvals (split in two)
-  - [ ] M5-5a migration for execution fields, repository functions, outcome.py, executor.py, ActionService.submit (written; ticked once pytest is confirmed)
-  - [ ] M5-5b approve and reject: lock the approval, rebuild FRESH evidence (exclude the action's own id) and re-run the Gateway; a hard DENY blocks the approval (action and approval REJECTED, note BLOCKED_BY_GATEWAY plus codes, audit APPROVAL_BLOCKED); double approve is a no-op; escalation approval is acknowledge-only. NOTE: on approve, rebuild the proposal from FRESH evidence with build_proposal; if the builder refuses or the fresh amount differs from the stored amount, block the approval (BLOCKED_BY_GATEWAY).
+- [x] M5-5 ActionService, Executor, approvals (split in two)
+  - [x] M5-5a migration for execution fields, repository functions, outcome.py, executor.py, ActionService.submit
+  - [x] M5-5b approve and reject: lock the approval, rebuild FRESH evidence (exclude the action's own id) and re-run the Gateway; a hard DENY blocks the approval (action and approval REJECTED, note BLOCKED_BY_GATEWAY plus codes, audit APPROVAL_BLOCKED); double approve is a no-op; escalation approval is acknowledge-only. NOTE: on approve, rebuild the proposal from FRESH evidence with build_proposal; if the builder refuses or the fresh amount differs from the stored amount, block the approval (BLOCKED_BY_GATEWAY).
 - [x] M5-6 Agent wiring (propose_action, list_my_requests, gate/act nodes, promise_check, prompts)
 - [x] M5-7 Agent API (sessions, ops approvals, audit)
 - [x] M5-8 Real-model action smoke

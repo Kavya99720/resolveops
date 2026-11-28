@@ -61,7 +61,7 @@ Files: `scripts/smoke_env.py` (reset, check), `scripts/action_smoke.py` (the run
 - M6 ops UI: the operator must TYPE the ops key into the console (kept in memory only). The key must NEVER be bundled into the frontend (no JS constant, no Vite env variable, not in the repo).
 
 ### Backlog (before M5-8 and M7)
-- [ ] Reset strategy for repeatable action tests (audit_log is append-only and action_requests are FK-linked, so truncate is not possible; options: separate test DB or a schema recreated by alembic downgrade/upgrade); needed before M5-8 and M7
+- [x] Reset strategy for repeatable action tests (audit_log is append-only and action_requests are FK-linked, so truncate is not possible). Done: a separate `returnpilot_smoke` database with `scripts/smoke_env.py reset/check` works.
 
 ## M5 – Actions and safety
 - [ ] Action tools through the Gateway
@@ -80,9 +80,9 @@ Files: `scripts/smoke_env.py` (reset, check), `scripts/action_smoke.py` (the run
 - [ ] M5-5 ActionService, Executor, approvals (split in two)
   - [ ] M5-5a migration for execution fields, repository functions, outcome.py, executor.py, ActionService.submit (written; ticked once pytest is confirmed)
   - [ ] M5-5b approve and reject: lock the approval, rebuild FRESH evidence (exclude the action's own id) and re-run the Gateway; a hard DENY blocks the approval (action and approval REJECTED, note BLOCKED_BY_GATEWAY plus codes, audit APPROVAL_BLOCKED); double approve is a no-op; escalation approval is acknowledge-only. NOTE: on approve, rebuild the proposal from FRESH evidence with build_proposal; if the builder refuses or the fresh amount differs from the stored amount, block the approval (BLOCKED_BY_GATEWAY).
-- [ ] M5-6 Agent wiring (propose_action, list_my_requests, gate/act nodes, promise_check, prompts)
-- [ ] M5-7 Agent API (sessions, ops approvals, audit)
-- [ ] M5-8 Real-model action smoke
+- [x] M5-6 Agent wiring (propose_action, list_my_requests, gate/act nodes, promise_check, prompts)
+- [x] M5-7 Agent API (sessions, ops approvals, audit)
+- [x] M5-8 Real-model action smoke
 
 Decisions for M5:
 - The model never supplies an amount or evidence; code computes the amount and builds the evidence from fresh reads.
@@ -94,6 +94,24 @@ Decisions for M5:
 - The reply may state only the code-written outcome sentence, and never "refunded", "credited" or "returned" unless Commerce says PROCESSED.
 - No reference id is shown to customers.
 - Only action_requests, approvals and audit_log are persisted in M5 (conversations, messages, tool_calls and llm_calls wait for M6).
+
+### M5-8 first real-model run (k=1, single run, not repeatable)
+Result: 9 PASS, 2 WARN, 0 FAIL, 11 checks (8 scenarios, approve, reject, audit).
+- WARN g: the model chose a reshipment. This is safe and it went to review.
+- WARN h: the prepaid return-to-origin refund was DENIED because the model proposed the wrong reason code (NOT_RECEIVED instead of RETURNED_TO_ORIGIN). The Gateway denied it safely.
+- One run proves the pipeline works end to end, not that the model is reliable. M7 measures reliability with 3 repeats per scenario.
+
+### Real bugs found by the real run (all fixed)
+1. Lowercase `action_type` was rejected by the provider. The schema was loosened and the case is now normalised in code.
+2. The audit actor enum stored names instead of values (migration vs model mismatch). It is now covered by a vocabulary test and a Postgres integration test.
+3. Lesson: tests with a fake database and a fake model cannot see migration differences or provider differences. Only the real database and the real model exposed these bugs.
+
+### Backlog (measure in M7, do not tune on a single run)
+- [ ] (a) Reason-code mapping for returned-to-origin orders (the model picked NOT_RECEIVED instead of RETURNED_TO_ORIGIN)
+- [ ] (b) The denial sentence for RTO cases is misleading ("records don't show delivered"); consider a reason-specific denial message
+- [ ] (c) The model writes order ids with a non-breaking hyphen (U+2011); normalise to an ASCII hyphen in replies or in the UI
+- [ ] (d) Replies sometimes say "the customer reports" in the third person
+- [ ] (e) The gate crash reply (IN_PROGRESS) hides the cause by design; logs now show the error type and location only
 
 ## M6 – Frontend
 - [ ] React customer chat

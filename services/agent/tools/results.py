@@ -108,11 +108,23 @@ class LlmStatus(StrEnum):
     DEADLINE = "deadline"  # the per-turn time budget ran out
 
 
+class FallbackReason(StrEnum):
+    """Why a provider was given up on and the next one tried (fixed vocabulary, no free text)."""
+
+    RATE_LIMITED = "rate_limited"  # 429, or the local limiter wait was too long
+    SERVER_ERROR = "server_error"  # 5xx
+    TIMEOUT_OR_NETWORK = "timeout_or_network"  # timeout or connection error
+    TOOL_CALL_REJECTED = "tool_call_rejected"  # 400 tool_use_failed (provider tool-call validation)
+    EMPTY_OUTPUT = "empty_output"  # still empty (truncated) after the low-effort retry
+    MISCONFIGURED = "misconfigured"  # 401, 403, 404: this provider's key or model name is wrong
+
+
 @dataclass(frozen=True)
 class LlmCallRecord:
     """One LLM call (all retries of it together), for the audit log and traces.
 
-    It holds no prompt text, no answer text, no headers and no key.
+    It holds no prompt text, no answer text, no headers, no URL and no key.
+    With routing there is one record per provider attempt.
     """
 
     node: str  # which graph step made the call, for example "investigate"
@@ -127,6 +139,9 @@ class LlmCallRecord:
     started_at: datetime
     turn_id: str | None = None  # the customer turn this call belongs to (for tracing)
     provider_code: str | None = None  # fixed-vocabulary provider error code on a 400; never free text
+    provider: str | None = None  # fixed provider name such as "groq"; None when not routed
+    route_index: int = 0  # 0 = the first provider tried for this call, 1 = the first fallback, ...
+    fallback_reason: FallbackReason | None = None  # set when this attempt was given up on
 
 
 @dataclass(frozen=True)
@@ -143,6 +158,10 @@ class TurnSummary:
     started_at: datetime
     promise_replaced: bool = False  # promise_check replaced the model's text (no text stored)
     decision_made: bool = False  # the gate ran ActionService this turn
+    provider_attempts: int = 0  # provider attempts this turn (0 when not routed)
+    fallbacks: int = 0  # times a later provider was tried after an earlier one failed
+    final_provider: str | None = None  # provider of the last attempt (fixed name)
+    final_model: str | None = None  # model of the last attempt
 
 
 class Recorder(Protocol):

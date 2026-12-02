@@ -105,6 +105,159 @@ def load_llm_settings() -> LlmSettings:
     )
 
 
+# ---------- model routing (M7-0) ----------
+#
+# PRIVACY: free-tier providers may log prompts, and unpaid Gemini usage may be used by Google to
+# improve its products and be reviewed by humans. Only fictional demo data may ever be sent to
+# them, never real customer data.
+
+PROVIDER_NAMES = ("groq", "gemini")  # ollama: later (comments only in .env.example)
+ROUTE_NODES = ("investigate", "respond")  # "clarify" is the investigate reply when no tool ran
+DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_GEMINI_REQUESTS_PER_MINUTE = 10  # placeholder until the real free-tier number is checked
+GEMINI_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high")  # sent only if configured
+DEFAULT_BREAKER_FAILURES = 3
+DEFAULT_BREAKER_COOLDOWN_S = 60.0
+DEFAULT_MAX_PROVIDER_ATTEMPTS = 12
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    """One configured provider. The key is hidden from repr(); the URL is never recorded."""
+
+    name: str  # one of PROVIDER_NAMES
+    model: str
+    api_key: str = field(repr=False)  # secret
+    base_url: str = field(default="", repr=False)  # "" for groq (ChatGroq uses its own)
+    requests_per_minute: int = DEFAULT_REQUESTS_PER_MINUTE
+    reasoning_effort: str | None = None  # None: the parameter is not sent at all
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+
+
+@dataclass(frozen=True)
+class RouteSettings:
+    """Which providers exist, the ordered provider names per graph step, breaker and attempt limits."""
+
+    providers: tuple[ProviderSpec, ...]  # only providers that have a key AND a model
+    routes: dict[str, tuple[str, ...]]  # node -> provider names (configured ones only)
+    breaker_failures: int = DEFAULT_BREAKER_FAILURES
+    breaker_cooldown_s: float = DEFAULT_BREAKER_COOLDOWN_S
+    max_provider_attempts: int = DEFAULT_MAX_PROVIDER_ATTEMPTS
+
+    def __post_init__(self) -> None:
+        """Reject values that would break the breaker or the attempt budget."""
+        if self.breaker_failures < 1 or self.max_provider_attempts < 1:
+            raise ValueError("breaker_failures and max_provider_attempts must be at least 1")
+        if self.breaker_cooldown_s <= 0:
+            raise ValueError("breaker_cooldown_s must be positive")
+
+
+def _int_env(name: str, default: int) -> int:
+    """A positive whole number from the environment (the bad value is never echoed)."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    if not raw.isdigit() or int(raw) < 1:
+        raise RuntimeError(f"{name} must be a positive whole number.")
+    return int(raw)
+
+
+def _groq_spec() -> ProviderSpec | None:
+    """Groq from the existing GROQ_* variables, or None if the key or model is missing."""
+    api_key = os.getenv("GROQ_API_KEY", "")
+    model = os.getenv("GROQ_MODEL", "").strip()
+    if not api_key or not model:
+        return None
+    effort = os.getenv("GROQ_REASONING_EFFORT", "").strip().lower() or DEFAULT_REASONING_EFFORT
+    if effort not in REASONING_EFFORTS:
+        raise RuntimeError(f"GROQ_REASONING_EFFORT must be one of: {', '.join(REASONING_EFFORTS)}.")
+    return ProviderSpec(
+        name="groq",
+        model=model,
+        api_key=api_key,
+        requests_per_minute=_int_env("GROQ_REQUESTS_PER_MINUTE", DEFAULT_REQUESTS_PER_MINUTE),
+        reasoning_effort=effort,
+        max_output_tokens=_int_env("GROQ_MAX_OUTPUT_TOKENS", DEFAULT_MAX_OUTPUT_TOKENS),
+    )
+
+
+def _gemini_spec() -> ProviderSpec | None:
+    """Gemini (OpenAI-compatible endpoint), or None if the key or model is missing.
+
+    There is no default model: GEMINI_MODEL must come from the environment. reasoning_effort
+    is sent only when GEMINI_REASONING_EFFORT is set; nothing assumes reasoning can be turned off.
+    """
+    api_key = os.getenv("GEMINI_API_KEY", "")
+    model = os.getenv("GEMINI_MODEL", "").strip()
+    if not api_key or not model:
+        return None
+    effort = os.getenv("GEMINI_REASONING_EFFORT", "").strip().lower() or None
+    if effort is not None and effort not in GEMINI_REASONING_EFFORTS:
+        raise RuntimeError(
+            f"GEMINI_REASONING_EFFORT must be one of: {', '.join(GEMINI_REASONING_EFFORTS)}."
+        )
+    base_url = os.getenv("GEMINI_BASE_URL", "").strip() or DEFAULT_GEMINI_BASE_URL
+    if not base_url.startswith(("http://", "https://")):
+        raise RuntimeError("GEMINI_BASE_URL must start with http:// or https://.")
+    return ProviderSpec(
+        name="gemini",
+        model=model,
+        api_key=api_key,
+        base_url=base_url,
+        requests_per_minute=_int_env(
+            "GEMINI_REQUESTS_PER_MINUTE", DEFAULT_GEMINI_REQUESTS_PER_MINUTE
+        ),
+        reasoning_effort=effort,
+        max_output_tokens=_int_env("GEMINI_MAX_OUTPUT_TOKENS", DEFAULT_MAX_OUTPUT_TOKENS),
+    )
+
+
+def _route(node: str, configured: tuple[str, ...]) -> tuple[str, ...]:
+    """The provider names for one step: LLM_ROUTE_<NODE> (comma list) or all, minus unconfigured."""
+    raw = os.getenv(f"LLM_ROUTE_{node.upper()}", "").strip().lower()
+    if not raw:
+        return configured
+    names = [part.strip() for part in raw.split(",") if part.strip()]
+    if not names or any(name not in PROVIDER_NAMES for name in names):
+        raise RuntimeError(
+            f"LLM_ROUTE_{node.upper()} must be provider names ({', '.join(PROVIDER_NAMES)}), "
+            "comma separated."
+        )
+    ordered = dict.fromkeys(names)  # drop duplicates, keep order
+    return tuple(name for name in ordered if name in configured)
+
+
+def load_route_settings() -> RouteSettings:
+    """Read the routing settings from the environment. Never makes a request.
+
+    A provider with no key or no model is skipped silently (no error). With no provider
+    configured at all this still returns (empty providers); the caller decides what to do.
+    Optional: LLM_ROUTE_INVESTIGATE and LLM_ROUTE_RESPOND (provider names, comma separated;
+    default is every configured provider, Groq first), LLM_BREAKER_FAILURES (3),
+    LLM_BREAKER_COOLDOWN_S (60) and LLM_MAX_PROVIDER_ATTEMPTS (12).
+    Raises RuntimeError, without printing any value, for a bad setting.
+    """
+    load_dotenv()
+    providers = tuple(spec for spec in (_groq_spec(), _gemini_spec()) if spec is not None)
+    configured = tuple(spec.name for spec in providers)
+    raw_cooldown = os.getenv("LLM_BREAKER_COOLDOWN_S", "").strip()
+    cooldown = DEFAULT_BREAKER_COOLDOWN_S
+    if raw_cooldown:
+        try:
+            cooldown = float(raw_cooldown)
+        except ValueError:
+            raise RuntimeError("LLM_BREAKER_COOLDOWN_S must be a positive number.") from None
+        if not cooldown > 0 or cooldown == float("inf"):
+            raise RuntimeError("LLM_BREAKER_COOLDOWN_S must be a positive number.")
+    return RouteSettings(
+        providers=providers,
+        routes={node: _route(node, configured) for node in ROUTE_NODES},
+        breaker_failures=_int_env("LLM_BREAKER_FAILURES", DEFAULT_BREAKER_FAILURES),
+        breaker_cooldown_s=cooldown,
+        max_provider_attempts=_int_env("LLM_MAX_PROVIDER_ATTEMPTS", DEFAULT_MAX_PROVIDER_ATTEMPTS),
+    )
+
+
 DEFAULT_CORS_ORIGIN = "http://localhost:5173"  # the local React dev server (Vite)
 DEFAULT_DEMO_CUSTOMER_IDS = frozenset({1, 2, 3})  # the seeded demo customers
 

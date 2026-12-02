@@ -1,55 +1,103 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 
-import { API_URL } from "./config";
+type TabId = "customer" | "ops";
 
-type Tab = "customer" | "ops";
+const TABS: { id: TabId; label: string }[] = [
+  { id: "customer", label: "Customer" },
+  { id: "ops", label: "Ops" },
+];
 
-/** The app shell: a header with two tabs. The tab is plain state (no router). */
+const PLACEHOLDERS: Record<TabId, { mark: string; title: string; text: string }> = {
+  customer: {
+    mark: "C",
+    title: "Customer chat",
+    text: "Pick a demo customer and ask about an order. This screen arrives in the next step.",
+  },
+  ops: {
+    mark: "O",
+    title: "Ops approvals",
+    text: "Review and decide requests that need a person. This screen arrives in a later step.",
+  },
+};
+
+/** The app shell: header, accessible tabs (plain state, no router), content area, footer. */
 export default function App() {
-  const [tab, setTab] = useState<Tab>("customer");
+  const [tab, setTab] = useState<TabId>("customer");
+  const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({ customer: null, ops: null });
+
+  /** Arrow keys, Home and End move between tabs (the WAI-ARIA tabs pattern). */
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const index = TABS.findIndex((t) => t.id === tab);
+    let next = index;
+    if (event.key === "ArrowRight") next = (index + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    else return;
+    event.preventDefault();
+    const nextId = TABS[next].id;
+    setTab(nextId);
+    tabRefs.current[nextId]?.focus();
+  }
+
+  const placeholder = PLACEHOLDERS[tab];
 
   return (
     <div className="app">
       <header className="app-header">
-        <div className="brand">
-          <span className="brand-mark">DM</span>
-          <span className="brand-name">DemoMart Support</span>
+        <div className="app-header-inner">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              R
+            </span>
+            <div className="brand-text">
+              <span className="brand-name">ReturnPilot</span>
+              <span className="brand-sub">DemoMart support</span>
+            </div>
+          </div>
+          <div className="tabs" role="tablist" aria-label="Screens" onKeyDown={onKeyDown}>
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                ref={(el) => {
+                  tabRefs.current[t.id] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls={`panel-${t.id}`}
+                tabIndex={tab === t.id ? 0 : -1}
+                className="tab"
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
-        <nav className="tabs" aria-label="Screens">
-          <button
-            type="button"
-            className={tab === "customer" ? "tab active" : "tab"}
-            aria-current={tab === "customer" ? "page" : undefined}
-            onClick={() => setTab("customer")}
-          >
-            Customer
-          </button>
-          <button
-            type="button"
-            className={tab === "ops" ? "tab active" : "tab"}
-            aria-current={tab === "ops" ? "page" : undefined}
-            onClick={() => setTab("ops")}
-          >
-            Ops
-          </button>
-        </nav>
       </header>
 
       <main className="app-main">
-        {tab === "customer" ? (
-          <section className="panel">
-            <h1>Customer chat</h1>
-            <p className="muted">Coming in M6-4.</p>
-          </section>
-        ) : (
-          <section className="panel">
-            <h1>Ops approvals</h1>
-            <p className="muted">Coming in M6-5.</p>
-          </section>
-        )}
+        <section
+          role="tabpanel"
+          id={`panel-${tab}`}
+          aria-labelledby={`tab-${tab}`}
+          tabIndex={0}
+          className="card"
+        >
+          <div className="empty-state">
+            <span className="empty-state-mark" aria-hidden="true">
+              {placeholder.mark}
+            </span>
+            <h1>{placeholder.title}</h1>
+            <p>{placeholder.text}</p>
+          </div>
+        </section>
       </main>
 
-      <footer className="app-footer">Demo app, fictional data. API: {API_URL}</footer>
+      <footer className="app-footer">Demo project. Fictional store. Not real support.</footer>
     </div>
   );
 }

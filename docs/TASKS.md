@@ -28,7 +28,7 @@ Rule: work on one task at a time. Plan first, then implement. I run tests myself
 ## M4 – Agent (read-only)
 - [ ] LLM provider factory (Groq, Gemini, Ollama) with retries and rate limiting
   - [x] M4-2 Part 1: Groq wrapper, rate limit, retries, call caps, LLM call records (Groq only; Gemini and Ollama not done)
-  - [ ] Gemini and Ollama providers
+  - [ ] Gemini and Ollama providers (now planned under M7-0, model routing and fallback)
 - [x] Read-only tools (M4-1: six tools with the ownership gate)
 - [x] LangGraph: understand, clarify, investigate, retrieve policy, decide
   - Built read-only: load_context, investigate (with tools), retrieve_policy, respond. "Understand" is merged into investigate; decide, gate and act belong to M5.
@@ -93,7 +93,7 @@ Decisions for M5:
 - The executor re-reads a refund before a retry and skips it if it is no longer FAILED.
 - The reply may state only the code-written outcome sentence, and never "refunded", "credited" or "returned" unless Commerce says PROCESSED.
 - No reference id is shown to customers.
-- Only action_requests, approvals and audit_log are persisted in M5 (conversations, messages, tool_calls and llm_calls wait for M6).
+- Only action_requests, approvals and audit_log are persisted in M5 (conversations, messages, tool_calls and llm_calls wait for M7-1).
 
 ### M5-8 first real-model run (k=1, single run, not repeatable)
 Result: 9 PASS, 2 WARN, 0 FAIL, 11 checks (8 scenarios, approve, reject, audit).
@@ -113,18 +113,34 @@ Result: 9 PASS, 2 WARN, 0 FAIL, 11 checks (8 scenarios, approve, reject, audit).
 - [ ] (d) Replies sometimes say "the customer reports" in the third person
 - [ ] (e) The gate crash reply (IN_PROGRESS) hides the cause by design; logs now show the error type and location only
 
-## M6 – Frontend
-- [ ] React customer chat
-- [ ] Ops approval console
+## Milestone order (CHANGED) — everything below is PLANNED, nothing is done
+New order after M5: M7-0, M7-1, M7-2, M7b, M6, M8.
+Rationale: the evals need about 600 model calls and Groq's free tier already rate-limited an 8-scenario run, so routing and fallback come first.
+Resume and README claims must only state what is built and measured.
 
-## M7 – Evaluation
+## M7-0 – Model routing and fallback — PLANNED
+- [ ] Per-step model choice (each graph step can use its own model)
+- [ ] Fallback to another provider on a 429, a 5xx or a provider tool-call error
+- [ ] Every route decision is recorded in the trace
+- [ ] Providers: Groq primary plus one more free provider (for example the Gemini free tier); Ollama optionally later
+- [ ] No new provider is added without asking me first
+
+## M7-1 – LLM Ops — PLANNED
+- [ ] Persist conversations, turns, tool calls and model calls to the agent schema
+- [ ] Latency, token and estimated-cost metrics
+- [ ] A CLI report
+- [ ] Langfuse only if I approve the new dependency
+
+## M7-2 – Agent evals — PLANNED
 - [ ] Scenario format and about 41 scenarios
-- [ ] Runner, graders, metrics, repeated runs
-- [ ] Langfuse tracing
-- [ ] Provider comparison and results page
+- [ ] k=3 repeats per scenario
+- [ ] Scorers: action correctness, unsafe-action rate (must be 0), reason-code accuracy, promise violations
+- [ ] Compare single-model versus routed
+- [ ] Results table with honest limits
+- [ ] Reset strategy uses the smoke database (`returnpilot_smoke`, see the M5-8 notes)
 
 ## M7b – Injection and abuse detector (fine-tuned) — PLANNED, nothing here is built
-Planned after M7. Details in SPEC section 11.
+Planned after M7-2. Details in SPEC section 11.
 - [ ] a. Choose public prompt-injection datasets and check each licence; add our own examples from ReturnPilot's injection scenarios (including fake courier notes); never use real customer data
 - [ ] b. Build 4 detectors on the same split: keyword rules, TF-IDF + logistic regression, a fine-tuned small transformer (PyTorch + Hugging Face, LoRA if needed, free GPU notebook), and an LLM judge via Groq
 - [ ] c. Training discipline: fixed random seeds, a saved config file, a few settings tried, a train / validation / untouched test split; choose the decision threshold on the validation set by weighing missed attacks against wrongly blocked normal customers; report final numbers once on the test set
@@ -135,7 +151,16 @@ Planned after M7. Details in SPEC section 11.
 - [ ] h. Write-up: docs/DETECTOR.md and a README results section: setup, baselines, results table, failures, honest limits, including if the simple baseline wins
 - [ ] i. Plug in only the detector that wins on the measured trade-off, and only as an extra signal
 
-## M8 – Ship
+## M6 – Web UI — PLANNED (moved after M7b)
+Status: the M6-1 scaffold (React, Vite, TypeScript, vitest) is committed. The M6-1b design files are uncommitted and will be replaced.
+- [ ] Sunrise design
+- [ ] Customer chat
+- [ ] Behind-the-scenes panel
+- [ ] Ops console (approvals)
+
+## M8 – Ship — PLANNED (last)
 - [ ] Dockerise everything
 - [ ] Choose a free deployment option and deploy
-- [ ] README with measured results, architecture image, demo video
+- [ ] README with measured results, architecture image
+- [ ] Demo video
+- [ ] LinkedIn post

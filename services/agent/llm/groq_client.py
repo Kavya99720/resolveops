@@ -467,21 +467,18 @@ class LlmTurn:
         return message
 
 
-def build_groq_client(
-    settings: LlmSettings, tool_specs: Sequence[tuple[str, str, type[BaseModel]]]
-) -> LlmClient:
-    """Create the real client: ChatGroq (the only place langchain-groq is used).
+def make_chat_groq(settings: LlmSettings) -> ChatModel:
+    """Create the ChatGroq model (the only place langchain-groq is used). Makes no request.
 
     Temperature is 0. ChatGroq's own retries are turned off (max_retries=0) so
     ours are the only ones. reasoning_effort and max_tokens are real ChatGroq fields
     (checked in the installed langchain_groq); a retry after a truncated reply
     overrides the effort per request with .bind(reasoning_effort="low").
-    Call this ONCE at startup. It does not call Groq.
     """
     from langchain_groq import ChatGroq
     from pydantic import SecretStr
 
-    chat = ChatGroq(
+    return ChatGroq(  # type: ignore[return-value]
         model=settings.model,
         api_key=SecretStr(settings.api_key),
         temperature=0,
@@ -490,4 +487,13 @@ def build_groq_client(
         timeout=settings.request_timeout_s,
         max_retries=0,
     )
-    return LlmClient(chat, settings, tool_specs)
+
+
+def build_groq_client(
+    settings: LlmSettings, tool_specs: Sequence[tuple[str, str, type[BaseModel]]]
+) -> LlmClient:
+    """Create the real client: ChatGroq inside the LlmClient wrapper.
+
+    Call this ONCE at startup. It does not call Groq.
+    """
+    return LlmClient(make_chat_groq(settings), settings, tool_specs)

@@ -98,17 +98,17 @@ def build_real_state(settings: ApiSettings) -> AppState:
     from services.agent.db.base import make_session_factory
     from services.agent.gateway.config import load_policy_config
     from services.agent.graph.runner import commerce_factory
-    from services.agent.llm.groq_client import build_groq_client
+    from services.agent.llm.router import build_llm_client
     from services.agent.rag.chunker import load_policy_chunks
     from services.agent.rag.retriever import FastEmbedEmbedder, PolicyRetriever
-    from services.agent.settings import load_llm_settings, load_settings
+    from services.agent.settings import load_route_settings, load_settings
     from services.agent.tools.read_tools import TOOL_SPECS
 
-    llm_settings = load_llm_settings()
+    route_settings = load_route_settings()
     commerce_settings = load_settings()
     policy_config = load_policy_config()
     policy = PolicyRetriever(load_policy_chunks(), FastEmbedEmbedder())
-    llm = build_groq_client(llm_settings, TOOL_SPECS)
+    llm = build_llm_client(route_settings, TOOL_SPECS)  # plain client for one provider, routed for two
     db_factory = make_session_factory()
     new_client = commerce_factory(commerce_settings)
     runner = AgentRunner(

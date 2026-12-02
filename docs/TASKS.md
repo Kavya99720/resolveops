@@ -118,12 +118,21 @@ New order after M5: M7-0, M7-1, M7-2, M7b, M6, M8.
 Rationale: the evals need about 600 model calls and Groq's free tier already rate-limited an 8-scenario run, so routing and fallback come first.
 Resume and README claims must only state what is built and measured.
 
-## M7-0 – Model routing and fallback — PLANNED
+## M7-0 – Model routing and fallback — IN PROGRESS (built in code; not yet probed against Gemini, not yet measured)
+Tasks:
+- [x] 1. Routing records and settings, circuit breaker, fallback decision table
+- [x] 2. OpenAI-compatible provider adapter and tool-schema sanitiser
+- [x] 3. RoutedLlmClient, RoutedLlmTurn, build_llm_client
+- [x] 4. Wire it in (API startup, smoke scripts, runner summary fields, .env.example, docs). Unit-tested with fakes only; no real provider was called for this task
+- [ ] 5. scripts/provider_probe.py: a real probe of Gemini (tool calling, errors, limits)
+
+Goals (nothing below is measured yet):
 - [ ] Per-step model choice (each graph step can use its own model)
 - [ ] Fallback to another provider on a 429, a 5xx or a provider tool-call error
 - [ ] Every route decision is recorded in the trace
 - [ ] Providers: Groq primary plus one more free provider (for example the Gemini free tier); Ollama optionally later
 - [ ] No new provider is added without asking me first
+- [ ] Measure routed versus single-model behaviour (M7-2)
 
 ## M7-1 – LLM Ops — PLANNED
 - [ ] Persist conversations, turns, tool calls and model calls to the agent schema
@@ -164,3 +173,24 @@ Status: the M6-1 scaffold (React, Vite, TypeScript, vitest) is committed. The M6
 - [ ] README with measured results, architecture image
 - [ ] Demo video
 - [ ] LinkedIn post
+- [ ] Rename to ResolveOps (strings-only pass, see "Project name" below)
+
+## Project name — PLANNED (nothing renamed yet)
+The planned public name is **ResolveOps**.
+- Descriptor: "LLM Ops and Evaluation for E-commerce Support Agents"
+- Tagline: "The model proposes. Code decides. Humans approve. Every run is traced and evaluated."
+
+The rename is a strings-only pass in M8. It changes:
+- README title and description
+- docs headings
+- web UI header and browser tab title
+- FastAPI app titles
+- `name` fields in package.json and project config
+- the GitHub repo: named `resolveops`, created fresh at push time
+
+It does NOT change:
+- the local folder name
+- database names
+- docker names
+- Python packages
+- the `returnpilot_smoke` safety guards

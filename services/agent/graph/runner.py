@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from sqlalchemy.orm import Session as DbSession
@@ -159,6 +160,7 @@ class AgentRunner:
         }
         client: CommerceClient | None = None
         db: DbSession | None = None
+        llm_turn: Any = None  # the turn's LLM budget; routed turns also carry provider counters
         try:
             client = self._new_client()
             db = self._db_factory() if self._db_factory is not None else None
@@ -166,8 +168,9 @@ class AgentRunner:
             ctx = ToolContext(
                 session, client, self._policy, started_at, self._recorder, turn_id, db=db
             )
+            llm_turn = self._llm.for_turn(session.session_id, self._recorder, turn_id)
             nodes = AgentNodes(
-                self._llm.for_turn(session.session_id, self._recorder, turn_id),
+                llm_turn,
                 ReadTools(ctx),
                 self._recorder,
                 max_tool_steps=self._llm.settings.max_tool_steps,
@@ -202,6 +205,7 @@ class AgentRunner:
             len(state["tool_results"]),
             promise_replaced=state["promise_replaced"],
             decision_made=state["outcome"] is not None,
+            llm_turn=llm_turn,
         )
 
     def _new_action_service(
@@ -234,8 +238,13 @@ class AgentRunner:
         tool_calls: int,
         promise_replaced: bool = False,
         decision_made: bool = False,
+        llm_turn: Any = None,
     ) -> TurnResult:
-        """Write the turn summary (no message text) and build the result."""
+        """Write the turn summary (no message text) and build the result.
+
+        The provider fields come from the turn object when it has them (a routed turn);
+        a plain LlmTurn, or no turn at all, gives the defaults.
+        """
         summary = TurnSummary(
             turn_id=turn_id,
             session_id=session.session_id,
@@ -247,6 +256,10 @@ class AgentRunner:
             started_at=started_at,
             promise_replaced=promise_replaced,
             decision_made=decision_made,
+            provider_attempts=getattr(llm_turn, "provider_attempts", 0),
+            fallbacks=getattr(llm_turn, "fallbacks", 0),
+            final_provider=getattr(llm_turn, "final_provider", None),
+            final_model=getattr(llm_turn, "final_model", None),
         )
         self._recorder.record_turn(summary)
         return TurnResult(reply, reason, summary)

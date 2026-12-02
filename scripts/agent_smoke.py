@@ -26,11 +26,11 @@ from services.agent.db.base import make_session_factory
 from services.agent.gateway.config import load_policy_config
 from services.agent.graph.runner import AgentRunner, commerce_factory
 from services.agent.graph.state import EndedReason
-from services.agent.llm.groq_client import build_groq_client
+from services.agent.llm.router import build_llm_client
 from services.agent.rag.chunker import load_policy_chunks
 from services.agent.rag.retriever import FastEmbedEmbedder, PolicyRetriever
 from services.agent.session import Session
-from services.agent.settings import load_llm_settings, load_settings
+from services.agent.settings import load_route_settings, load_settings
 from services.agent.tools.read_tools import TOOL_SPECS
 from services.agent.tools.results import (
     LlmCallRecord,
@@ -116,6 +116,17 @@ def _http_class(reason: str | None) -> str:
     return "5xx" if code.startswith("5") else code
 
 
+def route_text(llm: LlmCallRecord) -> str:
+    """' route=provider/model#index fallback=reason' for a routed attempt; '' for a plain client.
+
+    Fixed vocabulary only: provider and model names, an index and a fallback reason name.
+    """
+    if llm.provider is None:
+        return ""
+    reason = llm.fallback_reason.value if llm.fallback_reason else "-"
+    return f" route={llm.provider}/{llm.model}#{llm.route_index} fallback={reason}"
+
+
 def print_diagnostics(report: TurnReport) -> None:
     """One compact line per LLM call and per tool call. No prompt text, message text or headers."""
     print("calls    :")
@@ -128,7 +139,7 @@ def print_diagnostics(report: TurnReport) -> None:
         print(
             f"  llm  {llm.node:<12} status={llm.status.value} reason={llm.internal_reason or '-'} "
             f"http={_http_class(llm.internal_reason)} attempts={llm.attempts} "
-            f"latency={llm.latency_ms}ms {tokens}"
+            f"latency={llm.latency_ms}ms {tokens}{route_text(llm)}"
         )
     for tool in report.records:
         codes = ",".join(str(c.status_code) if c.status_code else "none" for c in tool.http_calls)
@@ -274,11 +285,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        llm_settings = load_llm_settings()
+        route_settings = load_route_settings()
         commerce_settings = load_settings()
         print("Loading the policy index (the first run downloads the embedding model)...")
         policy = PolicyRetriever(load_policy_chunks(), FastEmbedEmbedder())  # created ONCE
-        llm = build_groq_client(llm_settings, TOOL_SPECS)
+        llm = build_llm_client(route_settings, TOOL_SPECS)  # plain for one provider, routed for two
+        llm_settings = llm.settings
         policy_config = load_policy_config()  # the Gateway limits (M5-6: the runner needs them)
         db_factory = make_session_factory()  # agent database; reads DATABASE_URL, never printed
     except RuntimeError as error:  # our settings loaders: messages never contain values
@@ -303,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
         f"  |  max output tokens: {llm_settings.max_output_tokens}"
         f"  |  rate limit: {llm_settings.requests_per_minute}/min"
     )
+    routes = "  ".join(f"{node}={','.join(names) or '-'}" for node, names in route_settings.routes.items())
+    print(f"Routes: {routes}  (provider names only)")
     print("(reason=output_truncated on an llm line means the first reply was empty and was retried at low effort)")
 
     reports = run_conversation(runner, recorder, session, args.pause)

@@ -258,14 +258,25 @@ def llm_category(reason: str | None, status: str) -> str:
     return text_ or status
 
 
+def route_text(r: LlmCallRecord) -> str:
+    """', route=provider/model#index fallback=reason' for a routed attempt; '' for a plain client.
+
+    Fixed vocabulary only: provider and model names, an index and a fallback reason name.
+    """
+    if r.provider is None:
+        return ""
+    reason = r.fallback_reason.value if r.fallback_reason else "-"
+    return f", route={r.provider}/{r.model}#{r.route_index} fallback={reason}"
+
+
 def llm_diagnostic_line(records: list[LlmCallRecord]) -> str:
-    """One line: node, category, attempts and elapsed seconds for each LLM call of a turn."""
+    """One line: node, category, attempts and elapsed seconds (and the route) for each LLM call of a turn."""
     if not records:
         return "no LLM call was recorded for this turn"
     return " | ".join(
         f"{r.node}: {llm_category(r.internal_reason, r.status.value)}"
         f"{f' [{r.provider_code}]' if r.provider_code else ''}, "
-        f"attempts={r.attempts}, elapsed={r.latency_ms / 1000:.1f}s"
+        f"attempts={r.attempts}, elapsed={r.latency_ms / 1000:.1f}s{route_text(r)}"
         for r in records
     )
 

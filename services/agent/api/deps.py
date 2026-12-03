@@ -99,6 +99,7 @@ def build_real_state(settings: ApiSettings) -> AppState:
     from services.agent.gateway.config import load_policy_config
     from services.agent.graph.runner import commerce_factory
     from services.agent.llm.router import build_llm_client
+    from services.agent.ops.recorder import DbRecorder
     from services.agent.rag.chunker import load_policy_chunks
     from services.agent.rag.retriever import FastEmbedEmbedder, PolicyRetriever
     from services.agent.settings import load_route_settings, load_settings
@@ -111,11 +112,14 @@ def build_real_state(settings: ApiSettings) -> AppState:
     llm = build_llm_client(route_settings, TOOL_SPECS)  # plain client for one provider, routed for two
     db_factory = make_session_factory()
     new_client = commerce_factory(commerce_settings)
+    # The database is always configured here (make_session_factory needs DATABASE_URL), so the
+    # recorder also stores each turn's measurements. The in-memory view works as before.
+    recorder = DbRecorder(BoundedRecorder(), db_factory)
     runner = AgentRunner(
         llm,
         policy,
         new_client,
-        BoundedRecorder(),
+        recorder,
         now=clock,
         db_factory=db_factory,
         policy_config=policy_config,

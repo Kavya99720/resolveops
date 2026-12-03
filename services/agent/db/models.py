@@ -1,8 +1,10 @@
-"""Tables of the agent schema: action_requests, approvals, audit_log.
+"""Tables of the agent schema: action_requests, approvals, audit_log (M5) and the M7-1
+measurement tables llm_calls, tool_calls, turns.
 
 Money is integer paise. Timestamps are timezone-aware and set by code (the agent
-clock), never by the database, so tests and the demo date stay predictable.
-Only these three tables exist in M5; conversations and messages come in M6.
+clock), never by the database, so tests and the demo date stay predictable. The one
+exception is created_at on the M7-1 tables: the database's insert time, kept apart from
+started_at (the agent clock).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Enum,
@@ -21,6 +24,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -215,3 +219,92 @@ class AuditLogRecord(Base):
     session_id: Mapped[str | None] = mapped_column(String(64))
     turn_id: Mapped[str | None] = mapped_column(String(64))
     customer_id: Mapped[int | None] = mapped_column(Integer)  # no FK on purpose
+
+
+# ---------- M7-1 LLM Ops measurements ----------
+# These tables are measurements, not history: no append-only trigger and no foreign keys.
+# Each column matches a key of the row mappers in services/agent/ops/rows.py (a unit test checks
+# the names). Columns that can hold None there are nullable here. Ids and names are String(100)
+# because the mappers accept up to 100 characters; fixed codes are at most 64.
+
+
+class LlmCallRow(Base):
+    """One LLM provider attempt (see rows.llm_call_row)."""
+
+    __tablename__ = "llm_calls"
+    __table_args__ = (
+        Index("ix_llm_calls_session_id", "session_id"),
+        Index("ix_llm_calls_turn_id", "turn_id"),
+        Index("ix_llm_calls_started_at", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    turn_id: Mapped[str | None] = mapped_column(String(100))
+    session_id: Mapped[str | None] = mapped_column(String(100))
+    node: Mapped[str | None] = mapped_column(String(64))
+    provider: Mapped[str | None] = mapped_column(String(100))
+    model: Mapped[str | None] = mapped_column(String(100))
+    route_index: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32))
+    internal_reason: Mapped[str | None] = mapped_column(String(64))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    provider_code: Mapped[str | None] = mapped_column(String(64))
+    fallback_reason: Mapped[str | None] = mapped_column(String(32))
+    attempts: Mapped[int] = mapped_column(Integer)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ToolCallRow(Base):
+    """One tool call (see rows.tool_call_row). args holds allow-listed ids and codes only."""
+
+    __tablename__ = "tool_calls"
+    __table_args__ = (
+        Index("ix_tool_calls_session_id", "session_id"),
+        Index("ix_tool_calls_turn_id", "turn_id"),
+        Index("ix_tool_calls_started_at", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    turn_id: Mapped[str | None] = mapped_column(String(100))
+    session_id: Mapped[str | None] = mapped_column(String(100))
+    tool_name: Mapped[str] = mapped_column(String(64))
+    args: Mapped[dict] = mapped_column(JsonType)
+    status: Mapped[str] = mapped_column(String(32))
+    internal_reason: Mapped[str | None] = mapped_column(String(64))
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    http_call_count: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TurnRow(Base):
+    """One customer turn in numbers (see rows.turn_row). No message text."""
+
+    __tablename__ = "turns"
+    __table_args__ = (
+        Index("ix_turns_session_id", "session_id"),
+        Index("ix_turns_turn_id", "turn_id"),
+        Index("ix_turns_started_at", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    turn_id: Mapped[str | None] = mapped_column(String(100))
+    session_id: Mapped[str | None] = mapped_column(String(100))
+    ended_reason: Mapped[str | None] = mapped_column(String(64))
+    llm_calls: Mapped[int] = mapped_column(Integer)
+    tool_steps: Mapped[int] = mapped_column(Integer)
+    tool_calls: Mapped[int] = mapped_column(Integer)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    promise_replaced: Mapped[bool] = mapped_column(Boolean)
+    decision_made: Mapped[bool] = mapped_column(Boolean)
+    provider_attempts: Mapped[int] = mapped_column(Integer)
+    fallbacks: Mapped[int] = mapped_column(Integer)
+    final_provider: Mapped[str | None] = mapped_column(String(100))
+    final_model: Mapped[str | None] = mapped_column(String(100))
+    gateway_decision: Mapped[str | None] = mapped_column(String(32))

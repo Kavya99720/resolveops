@@ -162,6 +162,7 @@ class TurnSummary:
     fallbacks: int = 0  # times a later provider was tried after an earlier one failed
     final_provider: str | None = None  # provider of the last attempt (fixed name)
     final_model: str | None = None  # model of the last attempt
+    gateway_decision: str | None = None  # EXECUTE | NEEDS_APPROVAL | DENY; None when no decision
 
 
 class Recorder(Protocol):

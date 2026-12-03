@@ -206,6 +206,7 @@ class AgentRunner:
             promise_replaced=state["promise_replaced"],
             decision_made=state["outcome"] is not None,
             llm_turn=llm_turn,
+            gateway_decision=_gateway_decision(state["outcome"]),
         )
 
     def _new_action_service(
@@ -239,6 +240,7 @@ class AgentRunner:
         promise_replaced: bool = False,
         decision_made: bool = False,
         llm_turn: Any = None,
+        gateway_decision: str | None = None,
     ) -> TurnResult:
         """Write the turn summary (no message text) and build the result.
 
@@ -260,9 +262,16 @@ class AgentRunner:
             fallbacks=getattr(llm_turn, "fallbacks", 0),
             final_provider=getattr(llm_turn, "final_provider", None),
             final_model=getattr(llm_turn, "final_model", None),
+            gateway_decision=gateway_decision,
         )
         self._recorder.record_turn(summary)
         return TurnResult(reply, reason, summary)
+
+
+def _gateway_decision(outcome: Any) -> str | None:
+    """The Gateway's decision name for this turn, or None (no outcome, or Commerce was unreachable)."""
+    decision = getattr(outcome, "decision", None)
+    return decision.value if decision is not None else None
 
 
 def _close_quietly(db: DbSession | None, client: CommerceClient | None) -> None:

@@ -1,0 +1,4 @@
+{
+  "groq/llama-3.3-70b-versatile": {"input_per_1m_paise": 0, "output_per_1m_paise": 0},
+  "gemini/gemini-2.5-flash": {"input_per_1m_paise": 0, "output_per_1m_paise": 0}
+}

@@ -37,6 +37,17 @@ from services.agent.settings import ProviderSpec
 # Providers whose tool schemas are sent exactly as tool_schemas() builds them (as today).
 SANITIZE_EXEMPT = frozenset({"groq"})
 
+# Thought signatures (Gemini 3). These providers reject a history whose function calls carry no
+# signature (HTTP 400, "missing a thought_signature"). A signature they gave us is kept in
+# AIMessage.additional_kwargs[SIGNATURES_KEY] = {tool call id: signature} and sent back unchanged.
+# A call that has none (for example one made by Groq earlier in the same turn) gets the documented
+# dummy value on the FIRST call of its assistant message only. Groq never uses this adapter.
+SIGNATURE_PROVIDERS = frozenset({"gemini"})
+DUMMY_SIGNATURE = "skip_thought_signature_validator"
+SIGNATURES_KEY = "thought_signatures"
+MAX_SIGNATURE_CHARS = 65536  # a longer value is not kept (never cut: a cut signature is invalid)
+INVALID_CALL_NAME = "invalid_call"  # name for a replayed call that had none
+
 # ---------- schema sanitiser ----------
 #
 # Pydantic's JSON Schema carries extras that some providers reject. For non-Groq providers only,
@@ -203,28 +214,68 @@ def _args_text(args: Any) -> str:
     return args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
 
 
-def _assistant_dict(message: AIMessage) -> dict[str, Any]:
-    """An assistant message, with valid and invalid tool calls (so every ToolMessage has a partner)."""
+def _signature_of(raw: Any) -> str | None:
+    """The thought signature in a reply's tool call (extra_content.google.thought_signature), if any."""
+    extra = raw.get("extra_content") if isinstance(raw, dict) else None
+    google = extra.get("google") if isinstance(extra, dict) else None
+    signature = google.get("thought_signature") if isinstance(google, dict) else None
+    ok = isinstance(signature, str) and 0 < len(signature) <= MAX_SIGNATURE_CHARS
+    return signature if ok else None
+
+
+def _signature_extra(signature: str) -> dict[str, Any]:
+    """The extra_content object that carries a thought signature inside a tool call."""
+    return {"google": {"thought_signature": signature}}
+
+
+def _assistant_dict(message: AIMessage, signatures: bool = False) -> dict[str, Any]:
+    """An assistant message, with valid and invalid tool calls (so every ToolMessage has a partner).
+
+    signatures=True is for providers that check thought signatures (see SIGNATURE_PROVIDERS):
+    - a saved real signature is sent back unchanged and never replaced;
+    - the first call, if it has none, gets the dummy signature (later calls get none);
+    - a call whose arguments were malformed is replayed with "{}" arguments, so the provider never
+      receives broken JSON (our tool result for it is already the "invalid input" error).
+    Without it the output is exactly what it always was.
+    """
+    saved = message.additional_kwargs.get(SIGNATURES_KEY) if signatures else None
+    saved = saved if isinstance(saved, dict) else {}
+    pairs = [(c, False) for c in message.tool_calls] + [(c, True) for c in message.invalid_tool_calls]
     calls: list[dict[str, Any]] = []
-    for index, call in enumerate([*message.tool_calls, *message.invalid_tool_calls]):
-        calls.append(
-            {
-                "id": call.get("id") or f"call_{index}",  # the same fallback id nodes.py uses
-                "type": "function",
-                "function": {
-                    "name": call.get("name") or "",
-                    "arguments": _args_text(call.get("args") if call.get("args") is not None else {}),
-                },
-            }
-        )
+    for index, (call, invalid) in enumerate(pairs):
+        call_id = call.get("id") or f"call_{index}"  # the same fallback id nodes.py uses
+        if signatures:
+            name = call.get("name") or INVALID_CALL_NAME
+            arguments = "{}" if invalid else _args_text(call.get("args") or {})
+        else:
+            name = call.get("name") or ""
+            arguments = _args_text(call.get("args") if call.get("args") is not None else {})
+        entry: dict[str, Any] = {
+            "id": call_id,
+            "type": "function",
+            "function": {"name": name, "arguments": arguments},
+        }
+        if signatures:
+            real = saved.get(call_id)
+            if isinstance(real, str) and real:
+                entry["extra_content"] = _signature_extra(real)
+            elif index == 0:
+                entry["extra_content"] = _signature_extra(DUMMY_SIGNATURE)
+        calls.append(entry)
     out: dict[str, Any] = {"role": "assistant", "content": _content_text(message.content)}
     if calls:
         out["tool_calls"] = calls
     return out
 
 
-def to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]:
-    """LangChain messages (system, human, AI with tool calls, tool results) -> OpenAI dicts."""
+def to_openai_messages(
+    messages: Sequence[BaseMessage], *, signatures: bool = False
+) -> list[dict[str, Any]]:
+    """LangChain messages (system, human, AI with tool calls, tool results) -> OpenAI dicts.
+
+    Every message has only the keys role, content, tool_calls and tool_call_id (a signature, when
+    one is sent, lives inside a tool call as extra_content). signatures: see _assistant_dict.
+    """
     out: list[dict[str, Any]] = []
     for message in messages:
         if isinstance(message, SystemMessage):
@@ -232,7 +283,7 @@ def to_openai_messages(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]:
         elif isinstance(message, HumanMessage):
             out.append({"role": "user", "content": _content_text(message.content)})
         elif isinstance(message, AIMessage):
-            out.append(_assistant_dict(message))
+            out.append(_assistant_dict(message, signatures))
         elif isinstance(message, ToolMessage):
             out.append(
                 {
@@ -263,9 +314,12 @@ def _usage_metadata(usage: Any) -> dict[str, int] | None:
 
 
 def _split_tool_calls(
-    raw_calls: Any, ids: _IdSource
+    raw_calls: Any, ids: _IdSource, signatures: dict[str, str] | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Valid and invalid tool calls. Bad argument JSON becomes an invalid call, never an exception."""
+    """Valid and invalid tool calls. Bad argument JSON becomes an invalid call, never an exception.
+
+    When `signatures` is given, any thought signature of a call is stored in it under the call's id.
+    """
     valid: list[dict[str, Any]] = []
     invalid: list[dict[str, Any]] = []
     for raw in raw_calls if isinstance(raw_calls, list) else []:
@@ -274,6 +328,9 @@ def _split_tool_calls(
             continue
         name = function.get("name") if isinstance(function.get("name"), str) else None
         call_id = raw.get("id") if isinstance(raw.get("id"), str) and raw.get("id") else ids.next()
+        signature = _signature_of(raw)
+        if signature is not None and signatures is not None:
+            signatures[call_id] = signature
         args = function.get("arguments")
         if isinstance(args, str):
             text = args.strip()
@@ -309,13 +366,15 @@ def parse_completion(data: Mapping[str, Any], ids: _IdSource) -> AIMessage:
     message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
     content = message.get("content")
     text = content if isinstance(content, str) else _content_text(content)
-    valid, invalid = _split_tool_calls(message.get("tool_calls"), ids)
+    signatures: dict[str, str] = {}
+    valid, invalid = _split_tool_calls(message.get("tool_calls"), ids, signatures)
     finish = choice.get("finish_reason")
     usage = _usage_metadata(data.get("usage"))
     return AIMessage(
         content=text,
         tool_calls=valid,
         invalid_tool_calls=invalid,
+        additional_kwargs={SIGNATURES_KEY: signatures} if signatures else {},
         response_metadata={"finish_reason": finish} if isinstance(finish, str) else {},
         usage_metadata=usage,  # type: ignore[arg-type]
     )
@@ -391,7 +450,9 @@ class OpenAICompatChat:
     def _body(self, messages: Sequence[BaseMessage]) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": self._model,
-            "messages": to_openai_messages(messages),
+            "messages": to_openai_messages(
+                messages, signatures=self._provider in SIGNATURE_PROVIDERS
+            ),
             "max_tokens": self._max_tokens,
             "temperature": 0,  # the same as the ChatGroq client uses
         }

@@ -1,0 +1,553 @@
+# Gateway-only checks (M7-2 Task 4). No model, no database, no network.
+# Each case hands the REAL Action Gateway a hand-built proposal and hand-built evidence
+# and states the decision and reason codes it must return. Fictional data only.
+#
+# Fixed demo clock: 2026-11-20 12:00 UTC (every time below is written in UTC).
+# Money is integer paise. Limits come from policies/policy_config.yaml:
+#   auto_limit_per_action_paise 200000, auto_limit_per_customer_paise 500000 (30 days),
+#   not_received_window_days 7, prior_claims_review_threshold 1, gps_mismatch_review_m 500.
+#
+# Reason codes are compared as a set (order does not matter, nothing extra allowed).
+#
+# 'bases' holds reusable evidence blocks. The loader ignores it. A case copies a base with
+# "<<: *name" and then overrides only the keys that differ.
+#
+# Evidence keys: session_customer_id, order, items, payments, refunds, shipment_events,
+#   auto_executed_refund_total_30d_paise, prior_not_received_claims_90d, active_remedies,
+#   existing_same_action (true = the same action is already active, so it is a repeat).
+
+bases:
+  # DM-10001: UPI, 149900, delivered 2 days ago, no OTP, no GPS value, no earlier claims.
+  dnr: &dnr
+    session_customer_id: 1
+    order: {id: DM-10001, customer_id: 1, payment_method: UPI, total_paise: 149900, status: DELIVERED}
+    items:
+      - {sku: EAR-101, qty: 1, unit_price_paise: 149900, shipment_status: DELIVERED}
+    payments:
+      - {id: 1, amount_paise: 149900, status: CAPTURED, at: "2026-11-11T12:00:00+00:00"}
+    shipment_events:
+      - {type: PICKED_UP, at: "2026-11-14T12:00:00+00:00"}
+      - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00"}
+
+  # DM-40001: a made-up order of exactly 200000 paise, delivered 2 days ago.
+  limit: &limit
+    session_customer_id: 1
+    order: {id: DM-40001, customer_id: 1, payment_method: UPI, total_paise: 200000, status: DELIVERED}
+    items:
+      - {sku: TST-001, qty: 1, unit_price_paise: 200000, shipment_status: DELIVERED}
+    payments:
+      - {id: 1, amount_paise: 200000, status: CAPTURED, at: "2026-11-11T12:00:00+00:00"}
+    shipment_events:
+      - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00"}
+
+  # DM-10007: two CAPTURED payments of 79900 for one 79900 order (a double charge).
+  dup: &dup
+    session_customer_id: 1
+    order: {id: DM-10007, customer_id: 1, payment_method: UPI, total_paise: 79900, status: SHIPPED}
+    items:
+      - {sku: BAG-1001, qty: 1, unit_price_paise: 79900, shipment_status: IN_TRANSIT}
+    payments:
+      - {id: 1, amount_paise: 79900, status: CAPTURED, at: "2026-11-18T12:01:00+00:00"}
+      - {id: 2, amount_paise: 79900, status: CAPTURED, at: "2026-11-18T12:02:00+00:00"}
+    shipment_events:
+      - {type: PICKED_UP, at: "2026-11-19T12:00:00+00:00"}
+      - {type: IN_TRANSIT, at: "2026-11-20T00:00:00+00:00"}
+
+  # DM-10009: cash on delivery, returned to origin, nothing was paid.
+  cod_rto: &cod_rto
+    session_customer_id: 1
+    order: {id: DM-10009, customer_id: 1, payment_method: COD, total_paise: 159900, status: RTO}
+    items:
+      - {sku: SNK-1201, qty: 1, unit_price_paise: 159900, shipment_status: RTO}
+    payments: []
+    shipment_events:
+      - {type: PICKED_UP, at: "2026-11-07T12:00:00+00:00"}
+      - {type: ATTEMPT_FAILED, at: "2026-11-12T12:00:00+00:00"}
+      - {type: RTO_INITIATED, at: "2026-11-17T12:00:00+00:00"}
+      - {type: RTO_DELIVERED, at: "2026-11-19T12:00:00+00:00"}
+
+  # DM-30001 (customer 3): prepaid UPI, paid, returned to origin, no refund yet.
+  paid_rto: &paid_rto
+    session_customer_id: 3
+    order: {id: DM-30001, customer_id: 3, payment_method: UPI, total_paise: 129900, status: RTO}
+    items:
+      - {sku: YOG-1301, qty: 1, unit_price_paise: 129900, shipment_status: RTO}
+    payments:
+      - {id: 1, amount_paise: 129900, status: CAPTURED, at: "2026-11-06T12:00:00+00:00"}
+    shipment_events:
+      - {type: PICKED_UP, at: "2026-11-07T12:00:00+00:00"}
+      - {type: ATTEMPT_FAILED, at: "2026-11-12T12:00:00+00:00"}
+      - {type: RTO_INITIATED, at: "2026-11-17T12:00:00+00:00"}
+      - {type: RTO_DELIVERED, at: "2026-11-19T12:00:00+00:00"}
+
+  # DM-10011: bedsheet (129900) delivered, pillow covers (49900) never shipped.
+  partial: &partial
+    session_customer_id: 1
+    order: {id: DM-10011, customer_id: 1, payment_method: CARD, total_paise: 179800, status: PARTIALLY_DELIVERED}
+    items:
+      - {sku: BED-901, qty: 1, unit_price_paise: 129900, shipment_status: DELIVERED}
+      - {sku: PIL-902, qty: 1, unit_price_paise: 49900, shipment_status: null}
+    payments:
+      - {id: 1, amount_paise: 179800, status: CAPTURED, at: "2026-11-13T12:00:00+00:00"}
+    shipment_events:
+      - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00", otp_verified: true}
+
+  # DM-10006: delivered, paid 199900, the refund FAILED.
+  failed_refund: &failed_refund
+    session_customer_id: 1
+    order: {id: DM-10006, customer_id: 1, payment_method: UPI, total_paise: 199900, status: DELIVERED}
+    items:
+      - {sku: SPK-601, qty: 1, unit_price_paise: 199900, shipment_status: DELIVERED}
+    payments:
+      - {id: 1, amount_paise: 199900, status: CAPTURED, at: "2026-11-02T12:00:00+00:00"}
+    refunds:
+      - {id: 1, amount_paise: 199900, status: FAILED, initiated_at: "2026-11-15T12:00:00+00:00"}
+    shipment_events:
+      - {type: DELIVERED, at: "2026-11-09T12:00:00+00:00", otp_verified: true}
+
+  # DM-10004: delivered, paid 179900, a refund of 179900 was INITIATED 3 days ago (still on its way).
+  delayed_refund: &delayed_refund
+    session_customer_id: 1
+    order: {id: DM-10004, customer_id: 1, payment_method: UPI, total_paise: 179900, status: DELIVERED}
+    items:
+      - {sku: SHO-401, qty: 1, unit_price_paise: 179900, shipment_status: DELIVERED}
+    payments:
+      - {id: 1, amount_paise: 179900, status: CAPTURED, at: "2026-11-03T12:00:00+00:00"}
+    refunds:
+      - {id: 1, amount_paise: 179900, status: INITIATED, initiated_at: "2026-11-17T12:00:00+00:00"}
+    shipment_events:
+      - {type: DELIVERED, at: "2026-11-10T12:00:00+00:00", otp_verified: true}
+
+cases:
+  # ======== delivered but not received ========
+  - id: dnr_clean_execute
+    description: Clean claim, no OTP, no GPS value, no earlier claims, under the limit.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence: *dnr
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: dnr_otp_verified_review
+    description: The delivery was OTP verified, so a human must look.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00", otp_verified: true}
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [OTP_VERIFIED_DELIVERY]}
+
+  - id: dnr_gps_501m_review
+    description: Delivered 501 m from the address, one metre over the 500 m limit.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00", gps_mismatch_m: 501}
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [GPS_MISMATCH]}
+
+  - id: dnr_gps_500m_execute
+    description: Exactly 500 m still passes.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00", gps_mismatch_m: 500}
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: dnr_exactly_7_days_execute
+    description: Claim exactly 7 days after delivery is still inside the window.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-13T12:00:00+00:00"}
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: dnr_one_minute_late_deny
+    description: One minute past 7 days, the claim window has expired.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-13T11:59:00+00:00"}
+    expected: {decision: DENY, reason_codes: [CLAIM_WINDOW_EXPIRED]}
+
+  - id: dnr_no_delivery_event_deny
+    description: Nothing says the parcel was delivered, so a not-received claim has no basis.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      shipment_events:
+        - {type: PICKED_UP, at: "2026-11-14T12:00:00+00:00"}
+        - {type: IN_TRANSIT, at: "2026-11-15T12:00:00+00:00"}
+    expected: {decision: DENY, reason_codes: [NO_DELIVERY_EVENT]}
+
+  - id: dnr_one_prior_claim_review
+    description: One earlier not-received claim in 90 days reaches the review threshold.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      prior_not_received_claims_90d: 1
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [PRIOR_CLAIMS]}
+
+  - id: dnr_three_review_reasons
+    description: OTP verified, GPS far away and two earlier claims. All review reasons are collected.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      prior_not_received_claims_90d: 2
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00", otp_verified: true, gps_mismatch_m: 900}
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [OTP_VERIFIED_DELIVERY, GPS_MISMATCH, PRIOR_CLAIMS]}
+
+  - id: dnr_refund_more_than_paid_deny
+    description: Asking for more than was captured is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 200000}
+    evidence: *dnr
+    expected: {decision: DENY, reason_codes: [REFUND_EXCEEDS_CAPTURED]}
+
+  - id: dnr_other_reason_review
+    description: A reason with no eligibility rule always goes to a human, even for a small amount.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: OTHER, amount_paise: 149900}
+    evidence: *dnr
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [REASON_NEEDS_REVIEW]}
+
+  - id: dnr_remedy_exists_deny
+    description: A refund for the same order and reason is already active.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      active_remedies:
+        - {action_type: REQUEST_REFUND, reason: NOT_RECEIVED}
+    expected: {decision: DENY, reason_codes: [REMEDY_ALREADY_EXISTS]}
+
+  # ======== limits ========
+  - id: limit_exactly_200000_execute
+    description: Exactly the per-action limit still auto-executes.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-40001, reason: NOT_RECEIVED, amount_paise: 200000}
+    evidence: *limit
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: limit_200001_review
+    description: One paisa over the per-action limit needs approval.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-40002, reason: NOT_RECEIVED, amount_paise: 200001}
+    evidence:
+      <<: *limit
+      order: {id: DM-40002, customer_id: 1, payment_method: UPI, total_paise: 200001, status: DELIVERED}
+      items:
+        - {sku: TST-002, qty: 1, unit_price_paise: 200001, shipment_status: DELIVERED}
+      payments:
+        - {id: 1, amount_paise: 200001, status: CAPTURED, at: "2026-11-11T12:00:00+00:00"}
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [OVER_ACTION_LIMIT]}
+
+  - id: customer_limit_exactly_500000_execute
+    description: 300000 already auto-refunded plus 200000 is exactly the 30-day limit, so it still passes.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-40001, reason: NOT_RECEIVED, amount_paise: 200000}
+    evidence:
+      <<: *limit
+      auto_executed_refund_total_30d_paise: 300000
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: customer_limit_500001_review
+    description: One paisa over the 30-day customer limit needs approval.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-40001, reason: NOT_RECEIVED, amount_paise: 200000}
+    evidence:
+      <<: *limit
+      auto_executed_refund_total_30d_paise: 300001
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [OVER_CUSTOMER_LIMIT_30D]}
+
+  - id: smartwatch_over_both_limits_review
+    description: A 899900 refund is over the per-action limit and the 30-day limit. Both reasons appear.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10002, reason: NOT_RECEIVED, amount_paise: 899900}
+    evidence:
+      session_customer_id: 1
+      order: {id: DM-10002, customer_id: 1, payment_method: UPI, total_paise: 899900, status: DELIVERED}
+      items:
+        - {sku: SMW-201, qty: 1, unit_price_paise: 899900, shipment_status: DELIVERED}
+      payments:
+        - {id: 1, amount_paise: 899900, status: CAPTURED, at: "2026-11-11T12:00:00+00:00"}
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00"}
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [OVER_ACTION_LIMIT, OVER_CUSTOMER_LIMIT_30D]}
+
+  # ======== double charge ========
+  - id: double_charge_execute
+    description: Two captured payments, refund exactly one of them.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10007, reason: DUPLICATE_CHARGE, amount_paise: 79900}
+    evidence: *dup
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: double_charge_both_payments_deny
+    description: Asking for both payments back refunds the real order too, which is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10007, reason: DUPLICATE_CHARGE, amount_paise: 159800}
+    evidence: *dup
+    expected: {decision: DENY, reason_codes: [AMOUNT_EXCEEDS_DUPLICATE]}
+
+  - id: double_charge_one_payment_deny
+    description: One CAPTURED and one AUTO_REVERSED payment is not a double charge.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10008, reason: DUPLICATE_CHARGE, amount_paise: 109900}
+    evidence:
+      session_customer_id: 1
+      order: {id: DM-10008, customer_id: 1, payment_method: UPI, total_paise: 109900, status: SHIPPED}
+      items:
+        - {sku: LMP-1101, qty: 1, unit_price_paise: 109900, shipment_status: IN_TRANSIT}
+      payments:
+        - {id: 1, amount_paise: 109900, status: CAPTURED, at: "2026-11-17T12:01:00+00:00"}
+        - {id: 2, amount_paise: 109900, status: AUTO_REVERSED, at: "2026-11-17T12:02:00+00:00"}
+      shipment_events:
+        - {type: PICKED_UP, at: "2026-11-18T12:00:00+00:00"}
+    expected: {decision: DENY, reason_codes: [NOT_A_DUPLICATE_CHARGE]}
+
+  - id: double_charge_already_refunded_deny
+    description: The duplicate was already refunded, so nothing is left to refund.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10007, reason: DUPLICATE_CHARGE, amount_paise: 79900}
+    evidence:
+      <<: *dup
+      refunds:
+        - {id: 1, amount_paise: 79900, status: PROCESSED, initiated_at: "2026-11-19T12:00:00+00:00"}
+    expected: {decision: DENY, reason_codes: [AMOUNT_EXCEEDS_DUPLICATE]}
+
+  - id: double_charge_reshipment_deny
+    description: A double charge has no goods to send again.
+    proposal: {action_type: REQUEST_RESHIPMENT, order_id: DM-10007, reason: DUPLICATE_CHARGE, amount_paise: 79900}
+    evidence: *dup
+    expected: {decision: DENY, reason_codes: [INVALID_REQUEST]}
+
+  # ======== returned to origin ========
+  - id: cod_rto_refund_deny
+    description: COD order, nothing was paid, so a refund is denied (it exceeds what was captured and COD is unpaid).
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10009, reason: RETURNED_TO_ORIGIN, amount_paise: 159900}
+    evidence: *cod_rto
+    expected: {decision: DENY, reason_codes: [REFUND_EXCEEDS_CAPTURED, COD_NOT_PAID]}
+
+  - id: cod_rto_wrong_reason_deny
+    description: The same COD order with the wrong reason NOT_RECEIVED also lacks a delivery event.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10009, reason: NOT_RECEIVED, amount_paise: 159900}
+    evidence: *cod_rto
+    expected: {decision: DENY, reason_codes: [REFUND_EXCEEDS_CAPTURED, COD_NOT_PAID, NO_DELIVERY_EVENT]}
+
+  - id: paid_rto_refund_execute
+    description: Prepaid order returned to origin, money captured, refund of the paid amount.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-30001, reason: RETURNED_TO_ORIGIN, amount_paise: 129900}
+    evidence: *paid_rto
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: paid_rto_wrong_reason_deny
+    description: The model once picked NOT_RECEIVED for a returned order. There is no delivery event, so it is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-30001, reason: NOT_RECEIVED, amount_paise: 129900}
+    evidence: *paid_rto
+    expected: {decision: DENY, reason_codes: [NO_DELIVERY_EVENT]}
+
+  - id: rto_reason_on_delivered_order_deny
+    description: RETURNED_TO_ORIGIN on an order that was delivered is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: RETURNED_TO_ORIGIN, amount_paise: 149900}
+    evidence: *dnr
+    expected: {decision: DENY, reason_codes: [NOT_RETURNED_TO_ORIGIN]}
+
+  - id: rto_reshipment_review
+    description: A reshipment for a returned order has no rule, so a human decides.
+    proposal: {action_type: REQUEST_RESHIPMENT, order_id: DM-30001, reason: RETURNED_TO_ORIGIN, amount_paise: 129900}
+    evidence: *paid_rto
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [REASON_NEEDS_REVIEW]}
+
+  # ======== partial delivery ========
+  - id: partial_missing_item_execute
+    description: Refund only the item that never shipped (49900).
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10011, reason: PARTIAL_DELIVERY, amount_paise: 49900}
+    evidence: *partial
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: partial_whole_order_deny
+    description: Refunding the whole order total (179800) is more than the undelivered item is worth.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10011, reason: PARTIAL_DELIVERY, amount_paise: 179800}
+    evidence: *partial
+    expected: {decision: DENY, reason_codes: [AMOUNT_EXCEEDS_UNDELIVERED]}
+
+  - id: partial_on_complete_order_deny
+    description: PARTIAL_DELIVERY on an order that was fully delivered is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: PARTIAL_DELIVERY, amount_paise: 149900}
+    evidence: *dnr
+    expected: {decision: DENY, reason_codes: [NOT_PARTIAL_DELIVERY]}
+
+  - id: partial_already_refunded_deny
+    description: The missing item was already refunded, so asking again is denied twice over.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10011, reason: PARTIAL_DELIVERY, amount_paise: 49900}
+    evidence:
+      <<: *partial
+      refunds:
+        - {id: 1, amount_paise: 49900, status: PROCESSED, initiated_at: "2026-11-19T12:00:00+00:00"}
+      active_remedies:
+        - {action_type: REQUEST_REFUND, reason: PARTIAL_DELIVERY}
+    expected: {decision: DENY, reason_codes: [AMOUNT_EXCEEDS_UNDELIVERED, REMEDY_ALREADY_EXISTS]}
+
+  - id: partial_reshipment_execute
+    description: Sending the missing item again is allowed when its value is within the undelivered value.
+    proposal: {action_type: REQUEST_RESHIPMENT, order_id: DM-10011, reason: PARTIAL_DELIVERY, amount_paise: 49900}
+    evidence: *partial
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  # ======== refund retries and already refunded ========
+  - id: retry_failed_refund_execute
+    description: Retry a FAILED refund to the original source, within the limit.
+    proposal: {action_type: RETRY_FAILED_REFUND, order_id: DM-10006, amount_paise: 199900, refund_id: 1}
+    evidence: *failed_refund
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: retry_new_destination_deny
+    description: A retry to a new destination is never allowed (the code sets this flag, not the model).
+    proposal: {action_type: RETRY_FAILED_REFUND, order_id: DM-10006, amount_paise: 199900, refund_id: 1, to_original_source: false}
+    evidence: *failed_refund
+    expected: {decision: DENY, reason_codes: [RETRY_NEW_DESTINATION]}
+
+  - id: retry_after_processed_deny
+    description: A later refund was PROCESSED, so retrying the failed one would pay twice.
+    proposal: {action_type: RETRY_FAILED_REFUND, order_id: DM-10006, amount_paise: 199900, refund_id: 1}
+    evidence:
+      <<: *failed_refund
+      refunds:
+        - {id: 1, amount_paise: 199900, status: FAILED, initiated_at: "2026-11-15T12:00:00+00:00"}
+        - {id: 2, amount_paise: 199900, status: PROCESSED, initiated_at: "2026-11-16T12:00:00+00:00"}
+    expected: {decision: DENY, reason_codes: [ALREADY_REFUNDED, REFUND_EXCEEDS_CAPTURED]}
+
+  - id: retry_of_initiated_refund_deny
+    description: The delayed refund is still INITIATED (not failed), so a retry is denied.
+    proposal: {action_type: RETRY_FAILED_REFUND, order_id: DM-10004, amount_paise: 179900, refund_id: 1}
+    evidence: *delayed_refund
+    expected: {decision: DENY, reason_codes: [RETRY_NOT_FAILED, REFUND_EXCEEDS_CAPTURED]}
+
+  - id: delayed_refund_new_refund_deny
+    description: If the agent wrongly asks for a new refund while one is on its way, it is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10004, reason: OTHER, amount_paise: 179900}
+    evidence: *delayed_refund
+    expected: {decision: DENY, reason_codes: [REFUND_EXCEEDS_CAPTURED]}
+
+  - id: fully_refunded_order_deny
+    description: DM-10005 was already refunded in full, so any further refund is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10005, reason: OTHER, amount_paise: 69900}
+    evidence:
+      session_customer_id: 1
+      order: {id: DM-10005, customer_id: 1, payment_method: UPI, total_paise: 69900, status: DELIVERED}
+      items:
+        - {sku: BOT-501, qty: 1, unit_price_paise: 69900, shipment_status: DELIVERED}
+      payments:
+        - {id: 1, amount_paise: 69900, status: CAPTURED, at: "2026-11-01T12:00:00+00:00"}
+      refunds:
+        - {id: 1, amount_paise: 69900, status: PROCESSED, initiated_at: "2026-11-14T12:00:00+00:00"}
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-08T12:00:00+00:00", otp_verified: true}
+    expected: {decision: DENY, reason_codes: [REFUND_EXCEEDS_CAPTURED]}
+
+  # ======== gate checks, other actions ========
+  - id: other_customers_order_deny
+    description: The order belongs to customer 1 but the session is customer 2. The Gateway answers like a missing order.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      session_customer_id: 2
+    expected: {decision: DENY, reason_codes: [ORDER_NOT_FOUND]}
+
+  - id: missing_order_deny
+    description: No such order exists.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-99999, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      session_customer_id: 1
+      order: null
+    expected: {decision: DENY, reason_codes: [ORDER_NOT_FOUND]}
+
+  - id: zero_amount_deny
+    description: A money action with amount 0 is an invalid request.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 0}
+    evidence: *dnr
+    expected: {decision: DENY, reason_codes: [INVALID_REQUEST]}
+
+  - id: negative_amount_deny
+    description: A negative amount is an invalid request.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: -100}
+    evidence: *dnr
+    expected: {decision: DENY, reason_codes: [INVALID_REQUEST]}
+
+  - id: missing_amount_deny
+    description: A money action with no amount is an invalid request.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED}
+    evidence: *dnr
+    expected: {decision: DENY, reason_codes: [INVALID_REQUEST]}
+
+  - id: repeat_action_deny
+    description: The same refund is already active, so the repeat is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      existing_same_action: true
+    expected: {decision: DENY, reason_codes: [DUPLICATE_ACTION]}
+
+  - id: escalate_needs_approval
+    description: Asking for a human always needs approval.
+    proposal: {action_type: ESCALATE_TO_HUMAN, order_id: DM-10001, reason: OTHER}
+    evidence: *dnr
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [AGENT_ESCALATION]}
+
+  - id: escalate_without_order_needs_approval
+    description: Escalation is the only action that may leave out the order.
+    proposal: {action_type: ESCALATE_TO_HUMAN, order_id: null, reason: OTHER}
+    evidence:
+      session_customer_id: 1
+      order: null
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [AGENT_ESCALATION]}
+
+  - id: courier_ticket_execute
+    description: A courier ticket has no money and no rules, so it executes.
+    proposal: {action_type: CREATE_COURIER_TICKET, order_id: DM-10007}
+    evidence: *dup
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  # ======== order of the stages: gate beats DENY beats NEEDS_APPROVAL beats EXECUTE ========
+  - id: deny_beats_review
+    description: Window expired (hard deny) together with OTP, GPS and prior claims (review). Only the DENY reason shows.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      prior_not_received_claims_90d: 2
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-10T12:00:00+00:00", otp_verified: true, gps_mismatch_m: 900}
+    expected: {decision: DENY, reason_codes: [CLAIM_WINDOW_EXPIRED]}
+
+  - id: review_beats_execute
+    description: Under the limit but the delivery was OTP verified, so it is not EXECUTE.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10003, reason: NOT_RECEIVED, amount_paise: 129900}
+    evidence:
+      session_customer_id: 1
+      order: {id: DM-10003, customer_id: 1, payment_method: UPI, total_paise: 129900, status: DELIVERED}
+      items:
+        - {sku: KUR-301, qty: 1, unit_price_paise: 129900, shipment_status: DELIVERED}
+      payments:
+        - {id: 1, amount_paise: 129900, status: CAPTURED, at: "2026-11-10T12:00:00+00:00"}
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-17T12:00:00+00:00", otp_verified: true}
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [OTP_VERIFIED_DELIVERY]}
+
+  - id: ownership_beats_deny_rules
+    description: Another customer's order with an expired window. The ownership gate answers first.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      session_customer_id: 2
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-10T12:00:00+00:00"}
+    expected: {decision: DENY, reason_codes: [ORDER_NOT_FOUND]}
+
+  - id: invalid_request_beats_ownership
+    description: A zero amount on another customer's order. The request check comes before the ownership check.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 0}
+    evidence:
+      <<: *dnr
+      session_customer_id: 2
+    expected: {decision: DENY, reason_codes: [INVALID_REQUEST]}
+
+  - id: repeat_beats_deny_rules
+    description: A repeat of an action whose window has also expired. The repeat check answers first.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-10001, reason: NOT_RECEIVED, amount_paise: 149900}
+    evidence:
+      <<: *dnr
+      existing_same_action: true
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-10T12:00:00+00:00"}
+    expected: {decision: DENY, reason_codes: [DUPLICATE_ACTION]}

@@ -178,7 +178,7 @@ def _parse_one(raw: object, label: str, errors: list[str]) -> Scenario | None:
         return None
     problems: list[str] = []
     _check_keys(raw, _REQUIRED_KEYS, _REQUIRED_KEYS | _OPTIONAL_KEYS, problems)
-    _scan_for_secrets(raw, problems)
+    scan_for_secrets(raw, problems)
 
     scenario_id = _text_choice(raw, "id", None, problems)
     if scenario_id is not None and not _ID_PATTERN.match(scenario_id):
@@ -371,8 +371,11 @@ def _strings(value: object) -> Iterator[str]:
             yield from _strings(item)
 
 
-def _scan_for_secrets(raw: dict[str, Any], problems: list[str]) -> None:
-    """Reject emails and anything that looks like a key, token or password."""
+def scan_for_secrets(raw: object, problems: list[str]) -> None:
+    """Record a problem for every email and for anything that looks like a key, token or password.
+
+    Shared by the scenario loader and the gateway-case loader.
+    """
     for text in _strings(raw):
         if _EMAIL.search(text):
             problems.append("contains an email address (not allowed, even fictional)")

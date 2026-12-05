@@ -91,15 +91,15 @@ def test_by_split_separates_dev_and_frozen() -> None:
 
 def test_real_scenario_file_loads() -> None:
     scenarios = load_scenarios(DEFAULT_SCENARIO_PATH)
-    assert len(scenarios) == 5
-    assert len({s.id for s in scenarios}) == 5
-    assert {s.group for s in scenarios} == {
+    assert len(scenarios) == 41
+    assert len({s.id for s in scenarios}) == 41
+    assert {
         "delivered_not_received",
         "delayed_upi_refund",
         "double_charge",
         "cod_returned_to_origin",
         "partial_delivery",
-    }
+    } <= {s.group for s in scenarios}
 
 
 def test_real_file_has_dev_and_frozen_scenarios() -> None:

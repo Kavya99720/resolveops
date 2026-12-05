@@ -471,7 +471,7 @@ def test_core_scenarios_use_their_own_look_alike_orders(seed: EvalSeed) -> None:
 
 
 def test_core_scenario_file_uses_the_new_base_ids_and_still_validates() -> None:
-    scenarios = load_scenarios()  # the existing validator
+    scenarios = [s for s in load_scenarios() if s.id in CORE_SCENARIOS]  # the existing validator
     assert len(scenarios) == 5
     orders = base_order_ids()
     owner = {o.id: o.customer_id for o in build_base_seed().orders}

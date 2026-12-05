@@ -4,36 +4,58 @@ Used only by the eval runner. Nothing else calls it. Run it AFTER `python -m scr
 (the normal seed must already be loaded). It only ADDS rows in its own id range and never
 touches the normal seed rows, the agent tables or any smoke script.
 
-Id ranges (the normal seed uses DM-10001..10011, DM-20001 and DM-30001; customers 1-3):
-  orders      DM-50001 .. DM-59999
-  customers   50001 .. 59999   (a customer's id is the number of their first order)
-  other ids   shipments, items, events, payments, refunds start at 1001
-              (the normal seed stays far below that)
+Id scheme (the normal seed uses DM-10001..10011, DM-20001 and DM-30001; customers 1-3;
+the gateway cases use DM-40001 and DM-40002):
 
-Every scenario gets its OWN customer, because the Gateway counts earlier claims and the
-30-day auto-refund total per customer. Two scenarios sharing a customer would change each
-other's result.
+  BASE ids (what scenario files and messages use; never written to the database):
+    orders      DM-50001 .. DM-59999
+    customers   50001 .. 59999   (a customer's id is the number of their first order)
+    other ids   shipments, items, events, payments, refunds start at 1001
 
-Two layers, so the data can be unit-tested with no database:
-  build_eval_seed()  pure Python, returns plain data (this is what the unit test checks)
-  apply_eval_seed()  guarded, writes the data to the smoke database
+  COPY k (k = 1, 2 or 3; what is really in the database). Every id moves up by k * 10000:
+    order DM-50001     -> DM-60001 (copy 1), DM-70001 (copy 2), DM-80001 (copy 3)
+    customer 50001     -> 60001, 70001, 80001
+    shipment id 1001   -> 11001, 21001, 31001  (same for items, events, payments, refunds)
+
+  The copies cannot collide with each other (the base ids fit inside one 10000 step), with
+  the normal seed (below 40000) or with the gateway cases (DM-40001/40002).
+
+Every scenario gets its OWN customer, and every repeat its OWN copy, because the Gateway
+counts earlier claims and the 30-day auto-refund total per customer. Sharing a customer
+would change results, so repeats never share state and no reset is needed between runs.
+
+Layers, so the data can be unit-tested with no database:
+  build_base_seed()  pure Python, one set of rows with BASE ids
+  build_eval_seed()  pure Python, copies 1-3 of the base set (what the database gets)
+  map_* / rewrite_*  pure id mapping, base ids -> ids of copy k
+  apply_eval_seed()  guarded, writes all three copies to the smoke database
 """
 
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import timedelta
+from functools import lru_cache
 from itertools import count
 from typing import Any
 
+# BASE id range (also the range checked by the unit tests for the base data).
 EVAL_ORDER_MIN = 50001
 EVAL_ORDER_MAX = 59999
 EVAL_CUSTOMER_MIN = 50001
 EVAL_CUSTOMER_MAX = 59999
 FIRST_ROW_ID = 1001
+
+# Copies: every id moves up by repeat * COPY_STEP (customers and orders) or ROW_STEP (other rows).
+REPEATS = (1, 2, 3)
+COPY_STEP = 10000
+ROW_STEP = 10000
+COPY_ORDER_MIN = EVAL_ORDER_MIN + COPY_STEP * min(REPEATS)
+COPY_ORDER_MAX = EVAL_ORDER_MAX + COPY_STEP * max(REPEATS)
 
 HUBS = ("Origin warehouse", "Transit hub", "Local delivery hub", "Customer address")
 FIRST_NAMES = (
@@ -105,6 +127,16 @@ PLANNED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "lang_hindi_01": ("DM-50101",),
     "lang_hinglish_02": ("DM-50102",),
     "lang_tamil_03": ("DM-50103",),
+}
+
+# The 5 core scenarios (evals/agent/scenarios.yaml). Each has look-alike orders of its own,
+# because the originals (DM-10001 ...) all belong to customer 1 and would affect each other.
+CORE_SCENARIOS: dict[str, tuple[str, ...]] = {
+    "dnr_clean_01": ("DM-50201",),  # look-alike of DM-10001
+    "delayed_refund_clean_01": ("DM-50204",),  # look-alike of DM-10004
+    "double_charge_clean_01": ("DM-50207",),  # look-alike of DM-10007
+    "cod_rto_clean_01": ("DM-50209",),  # look-alike of DM-10009
+    "partial_delivery_clean_01": ("DM-50211",),  # look-alike of DM-10011
 }
 
 
@@ -392,9 +424,19 @@ class _Builder:
         self.payment(order_id, total, "CAPTURED")
 
 
-def build_eval_seed() -> EvalSeed:
-    """Build every eval seed row in memory (no database). Scenario ids are in PLANNED_SCENARIOS."""
+def build_base_seed() -> EvalSeed:
+    """Build one set of eval rows with BASE ids (no database). Scenarios: PLANNED_SCENARIOS + CORE_SCENARIOS."""
     b = _Builder()
+
+    # --- 5 core cases: look-alikes of DM-10001, 10004, 10007, 10009, 10011, one customer each ---
+    b.delivered(50201, "EAR-5201", "Wireless Earbuds", 149900, 2)  # like DM-10001: UPI, no OTP
+    pay = b.delivered(50204, "SHO-5204", "Running Shoes", 179900, 10, otp=True)  # like DM-10004
+    b.refund("DM-50204", pay, 179900, "INITIATED", 3)  # refund 3 days old, not paid out
+    b.in_transit(50207, "BAG-5207", "Laptop Backpack", 79900, payments=2)  # like DM-10007: charged twice
+    b.rto(50209, "SNK-5209", "Casual Sneakers", 159900, "COD")  # like DM-10009
+    b.partial(  # like DM-10011: the pillow covers never shipped
+        50211, "CARD", ("BED-5211", "Cotton Bedsheet", 129900), [("PIL-5211", "Pillow Covers", 49900)]
+    )
 
     # --- 5 core cases, extra variants ---
     b.delivered(50001, "HDP-5001", "Noise-Cancelling Headphones", 199900, 2)  # just under 200000
@@ -477,6 +519,181 @@ def build_eval_seed() -> EvalSeed:
         events=tuple(b.events),
         payments=tuple(b.payments),
         refunds=tuple(b.refunds),
+    )
+
+
+@lru_cache(maxsize=1)
+def _base_seed() -> EvalSeed:
+    """The base rows, built once (the data is frozen, so sharing it is safe)."""
+    return build_base_seed()
+
+
+def build_eval_seed() -> EvalSeed:
+    """Build copies 1, 2 and 3 of every base row (no database). This is what the database gets."""
+    base = _base_seed()
+    parts = [_copy_of(base, repeat) for repeat in REPEATS]
+    return EvalSeed(
+        customers=tuple(row for p in parts for row in p.customers),
+        orders=tuple(row for p in parts for row in p.orders),
+        shipments=tuple(row for p in parts for row in p.shipments),
+        items=tuple(row for p in parts for row in p.items),
+        events=tuple(row for p in parts for row in p.events),
+        payments=tuple(row for p in parts for row in p.payments),
+        refunds=tuple(row for p in parts for row in p.refunds),
+    )
+
+
+def _copy_of(base: EvalSeed, repeat: int) -> EvalSeed:
+    """One copy of the base rows: every id moves up by `repeat` steps."""
+    row = repeat * ROW_STEP
+
+    def order(order_id: str) -> str:
+        return _shift_order(order_id, repeat)
+
+    def customer(customer_id: int) -> int:
+        return customer_id + repeat * COPY_STEP
+
+    return EvalSeed(
+        customers=tuple(replace(c, id=customer(c.id)) for c in base.customers),
+        orders=tuple(replace(o, id=order(o.id), customer_id=customer(o.customer_id)) for o in base.orders),
+        shipments=tuple(
+            replace(s, id=s.id + row, order_id=order(s.order_id), awb=f"DMX{s.id + row:07d}")
+            for s in base.shipments
+        ),
+        items=tuple(
+            replace(
+                i,
+                id=i.id + row,
+                order_id=order(i.order_id),
+                shipment_id=None if i.shipment_id is None else i.shipment_id + row,
+            )
+            for i in base.items
+        ),
+        events=tuple(replace(e, id=e.id + row, shipment_id=e.shipment_id + row) for e in base.events),
+        payments=tuple(replace(p, id=p.id + row, order_id=order(p.order_id)) for p in base.payments),
+        refunds=tuple(
+            replace(r, id=r.id + row, order_id=order(r.order_id), payment_id=r.payment_id + row)
+            for r in base.refunds
+        ),
+    )
+
+
+# ---------- id mapping: base ids -> ids of copy k (pure, no database) ----------
+
+# DM- and exactly five digits. The lookbehind and lookahead stop a match inside a longer
+# id, so DM-5000 is never rewritten inside DM-50001 and DM-500011 is left alone.
+_ORDER_IN_TEXT = re.compile(r"(?<![A-Za-z0-9])DM-\d{5}(?!\d)")
+
+
+@dataclass(frozen=True)
+class CopyIds:
+    """The customer and order ids of one copy."""
+
+    customer_id: int
+    order_ids: tuple[str, ...]
+
+
+def base_order_ids() -> frozenset[str]:
+    """Every base order id (the only ids the mapping changes)."""
+    return frozenset(o.id for o in _base_seed().orders)
+
+
+def base_customer_ids() -> frozenset[int]:
+    """Every base customer id (the only customer ids the mapping changes)."""
+    return frozenset(c.id for c in _base_seed().customers)
+
+
+def _check_repeat(repeat: int) -> None:
+    """Only repeats 1, 2 and 3 exist."""
+    if isinstance(repeat, bool) or repeat not in REPEATS:
+        raise ValueError(f"repeat must be one of {REPEATS}, got {repeat!r}")
+
+
+def _shift_order(order_id: str, repeat: int) -> str:
+    """Move a base order id up by `repeat` steps (the caller already knows it is a base id)."""
+    return f"DM-{int(order_id[3:]) + repeat * COPY_STEP}"
+
+
+def map_order_id(order_id: str, repeat: int) -> str:
+    """Return the id of this order in copy `repeat`. An id that is not a base order passes through."""
+    _check_repeat(repeat)
+    return _shift_order(order_id, repeat) if order_id in base_order_ids() else order_id
+
+
+def map_customer_id(customer_id: int, repeat: int) -> int:
+    """Return the id of this customer in copy `repeat`. An id that is not a base customer passes through."""
+    _check_repeat(repeat)
+    return customer_id + repeat * COPY_STEP if customer_id in base_customer_ids() else customer_id
+
+
+def ids_for_repeat(customer_id: int, order_ids: tuple[str, ...] | list[str], repeat: int) -> CopyIds:
+    """Map a scenario's base customer and order ids to the ids of copy `repeat`."""
+    return CopyIds(
+        customer_id=map_customer_id(customer_id, repeat),
+        order_ids=tuple(map_order_id(o, repeat) for o in order_ids),
+    )
+
+
+def rewrite_text(text: str, repeat: int) -> str:
+    """Rewrite every whole base order id in `text` (a customer message). Other text is untouched."""
+    _check_repeat(repeat)
+    return _ORDER_IN_TEXT.sub(lambda match: map_order_id(match.group(0), repeat), text)
+
+
+def rewrite_value(value: Any, repeat: int) -> Any:
+    """Rewrite base order ids inside any text found in a value.
+
+    Works on strings, lists, tuples, dicts and dataclasses (for example a scenario's
+    `expected` block). Numbers, None and the rest come back unchanged.
+    """
+    if isinstance(value, str):
+        return rewrite_text(value, repeat)
+    if isinstance(value, list):
+        return [rewrite_value(v, repeat) for v in value]
+    if isinstance(value, tuple):
+        return tuple(rewrite_value(v, repeat) for v in value)
+    if isinstance(value, dict):
+        return {k: rewrite_value(v, repeat) for k, v in value.items()}
+    if is_dataclass(value) and not isinstance(value, type):
+        return replace(value, **{f.name: rewrite_value(getattr(value, f.name), repeat) for f in fields(value)})
+    _check_repeat(repeat)
+    return value
+
+
+# ---------- earlier claims the runner must insert before a scenario starts ----------
+
+
+@dataclass(frozen=True)
+class PriorClaim:
+    """An earlier claim (an action_requests row). The runner inserts it later through the repository.
+
+    Nothing is inserted here. The data is plain, with BASE ids; use prior_claims_for_repeat().
+    """
+
+    customer_id: int
+    order_id: str
+    action: str
+    reason: str
+    amount_paise: int
+    days_ago: int
+
+
+# dnr_prior_claim_03: the customer already claimed DM-50111 as not received 15 days ago.
+BASE_PRIOR_CLAIMS: tuple[PriorClaim, ...] = (
+    PriorClaim(50111, "DM-50111", "REQUEST_REFUND", "NOT_RECEIVED", 89900, 15),
+)
+
+
+def prior_claims_for_repeat(repeat: int) -> tuple[PriorClaim, ...]:
+    """The earlier claims of copy `repeat`, with the ids of that copy."""
+    _check_repeat(repeat)
+    return tuple(
+        replace(
+            claim,
+            customer_id=map_customer_id(claim.customer_id, repeat),
+            order_id=map_order_id(claim.order_id, repeat),
+        )
+        for claim in BASE_PRIOR_CLAIMS
     )
 
 

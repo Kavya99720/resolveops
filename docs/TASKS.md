@@ -118,13 +118,14 @@ New order after M5: M7-0, M7-1, M7-2, M7b, M6, M8.
 Rationale: the evals need about 600 model calls and Groq's free tier already rate-limited an 8-scenario run, so routing and fallback come first.
 Resume and README claims must only state what is built and measured.
 
-## M7-0 – Model routing and fallback — IN PROGRESS (built in code; not yet probed against Gemini, not yet measured)
+## M7-0 – Model routing and fallback — DONE (tasks 1-5 built and probed; routed versus single-model not yet measured)
 Tasks:
 - [x] 1. Routing records and settings, circuit breaker, fallback decision table
 - [x] 2. OpenAI-compatible provider adapter and tool-schema sanitiser
 - [x] 3. RoutedLlmClient, RoutedLlmTurn, build_llm_client
 - [x] 4. Wire it in (API startup, smoke scripts, runner summary fields, .env.example, docs). Unit-tested with fakes only; no real provider was called for this task
-- [ ] 5. scripts/provider_probe.py: a real probe of Gemini (tool calling, errors, limits)
+- [x] 5. scripts/provider_probe.py: a real probe of Gemini (tool calling, errors, limits)
+- Probe: Groq gpt-oss-20b PASS; Gemini gemini-3.5-flash-lite PASS; gemini-3.8-flash returned 503 twice (overloaded), not used.
 
 Goals (nothing below is measured yet):
 - [ ] Per-step model choice (each graph step can use its own model)
@@ -134,11 +135,27 @@ Goals (nothing below is measured yet):
 - [ ] No new provider is added without asking me first
 - [ ] Measure routed versus single-model behaviour (M7-2)
 
-## M7-1 – LLM Ops — PLANNED
-- [ ] Persist conversations, turns, tool calls and model calls to the agent schema
-- [ ] Latency, token and estimated-cost metrics
-- [ ] A CLI report
+## M7-1 – LLM Ops — IN PROGRESS (steps 1-4 done)
+Tasks:
+- [x] 1. Mappers and TurnSummary.gateway_decision (ops row mapper)
+- [x] 2. Three tables (llm_calls, tool_calls, turns) and migration f1c9d3a7b852
+- [x] 3. DbRecorder writes llm, tool and turn records
+- [x] 4. Price table loader and llm ops report CLI
+
+Goals still open:
+- [ ] Persist conversations (not only turns, tool calls and model calls)
 - [ ] Langfuse only if I approve the new dependency
+
+Bug found by the first real run (fixed):
+- Mid-turn fallback to Gemini returned 400 because Gemini 3 needs thought signatures on tool calls; fixed in OpenAICompatChat (real signatures echoed back, dummy for calls Gemini did not make).
+
+First real run (single smoke run, k=1, fictional data, not an evaluation):
+- 8 turns, 43 Groq calls with 17 rate-limit failures, all 17 fell back to Gemini with 0 errors, Groq p50 677 ms, Gemini p50 5996 ms, 5.38 LLM calls per turn.
+
+### M7-1 backlog
+- [ ] Groq 429 on the 3rd call of every scenario (probably a tokens-per-minute limit, input about 2k tokens per call); investigate prompt and tool schema size
+- [ ] action_smoke has no --only flag
+- [ ] agent_smoke.py does not write ops rows
 
 ## M7-2 – Agent evals — PLANNED
 - [ ] Scenario format and about 41 scenarios

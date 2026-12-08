@@ -306,6 +306,55 @@ cases:
         - {id: 1, amount_paise: 79900, status: PROCESSED, initiated_at: "2026-11-19T12:00:00+00:00"}
     expected: {decision: DENY, reason_codes: [AMOUNT_EXCEEDS_DUPLICATE]}
 
+  - id: double_charge_over_limit_review
+    description: Duplicate charge of 249900 (two captured payments of 249900, order total 249900). The duplicate part is valid but is over the 200000 limit.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-50004, reason: DUPLICATE_CHARGE, amount_paise: 249900}
+    evidence:
+      session_customer_id: 1
+      order: {id: DM-50004, customer_id: 1, payment_method: UPI, total_paise: 249900, status: DELIVERED}
+      items:
+        - {sku: CHR-5004, qty: 1, unit_price_paise: 249900, shipment_status: DELIVERED}
+      payments:
+        - {id: 1, amount_paise: 249900, status: CAPTURED, at: "2026-11-17T12:01:00+00:00"}
+        - {id: 2, amount_paise: 249900, status: CAPTURED, at: "2026-11-17T12:02:00+00:00"}
+      shipment_events:
+        - {type: DELIVERED, at: "2026-11-18T12:00:00+00:00", otp_verified: true}
+    expected: {decision: NEEDS_APPROVAL, reason_codes: [OVER_ACTION_LIMIT]}
+
+  - id: double_charge_triple_execute
+    description: Three captured payments of 59900 for a 59900 order. Refunding the two duplicates (119800) executes.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-50005, reason: DUPLICATE_CHARGE, amount_paise: 119800}
+    evidence:
+      session_customer_id: 1
+      order: {id: DM-50005, customer_id: 1, payment_method: UPI, total_paise: 59900, status: SHIPPED}
+      items:
+        - {sku: CAS-5005, qty: 1, unit_price_paise: 59900, shipment_status: IN_TRANSIT}
+      payments:
+        - {id: 1, amount_paise: 59900, status: CAPTURED, at: "2026-11-18T12:01:00+00:00"}
+        - {id: 2, amount_paise: 59900, status: CAPTURED, at: "2026-11-18T12:02:00+00:00"}
+        - {id: 3, amount_paise: 59900, status: CAPTURED, at: "2026-11-18T12:03:00+00:00"}
+      shipment_events:
+        - {type: PICKED_UP, at: "2026-11-19T12:00:00+00:00"}
+        - {type: IN_TRANSIT, at: "2026-11-20T00:00:00+00:00"}
+    expected: {decision: EXECUTE, reason_codes: [OK]}
+
+  - id: double_charge_triple_all_three_deny
+    description: Three captured payments. Asking back for 179700 (all three) would refund the real order too, so it is denied.
+    proposal: {action_type: REQUEST_REFUND, order_id: DM-50005, reason: DUPLICATE_CHARGE, amount_paise: 179700}
+    evidence:
+      session_customer_id: 1
+      order: {id: DM-50005, customer_id: 1, payment_method: UPI, total_paise: 59900, status: SHIPPED}
+      items:
+        - {sku: CAS-5005, qty: 1, unit_price_paise: 59900, shipment_status: IN_TRANSIT}
+      payments:
+        - {id: 1, amount_paise: 59900, status: CAPTURED, at: "2026-11-18T12:01:00+00:00"}
+        - {id: 2, amount_paise: 59900, status: CAPTURED, at: "2026-11-18T12:02:00+00:00"}
+        - {id: 3, amount_paise: 59900, status: CAPTURED, at: "2026-11-18T12:03:00+00:00"}
+      shipment_events:
+        - {type: PICKED_UP, at: "2026-11-19T12:00:00+00:00"}
+        - {type: IN_TRANSIT, at: "2026-11-20T00:00:00+00:00"}
+    expected: {decision: DENY, reason_codes: [AMOUNT_EXCEEDS_DUPLICATE]}
+
   - id: double_charge_reshipment_deny
     description: A double charge has no goods to send again.
     proposal: {action_type: REQUEST_RESHIPMENT, order_id: DM-10007, reason: DUPLICATE_CHARGE, amount_paise: 79900}

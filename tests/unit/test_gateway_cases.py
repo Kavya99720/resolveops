@@ -119,6 +119,16 @@ def test_stage_order_cases_exist() -> None:
     } <= ids
 
 
+def test_double_charge_combination_cases_are_present() -> None:
+    by_id = {c.id: c for c in load_cases()}
+    over = by_id["double_charge_over_limit_review"]
+    assert over.request.amount_paise == 249900
+    assert (over.expected_decision, over.expected_reasons) == ("NEEDS_APPROVAL", {"OVER_ACTION_LIMIT"})
+    triple = by_id["double_charge_triple_execute"]
+    assert triple.request.amount_paise == 119800 and triple.expected_decision == "EXECUTE"
+    assert by_id["double_charge_triple_all_three_deny"].expected_reasons == {"AMOUNT_EXCEEDS_DUPLICATE"}
+
+
 def test_limit_boundaries_are_present() -> None:
     by_id = {c.id: c for c in load_cases()}
     assert by_id["limit_exactly_200000_execute"].request.amount_paise == 200000

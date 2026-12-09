@@ -11,3 +11,6 @@ dist/
 chroma_data/
 *.log
 .claude/settings.local.json
+
+# eval run results (JSONL, local only)
+evals/results/

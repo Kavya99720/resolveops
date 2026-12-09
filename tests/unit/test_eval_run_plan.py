@@ -186,10 +186,35 @@ def no_io(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sqlalchemy.create_engine", boom)
 
 
+_CLEARED_VARIABLES = (
+    "DATABASE_URL",
+    "COMMERCE_BASE_URL",
+    "USE_REAL_CLOCK",
+    "GROQ_API_KEY",
+    "GROQ_MODEL",
+    "GEMINI_API_KEY",
+    "GEMINI_MODEL",
+    "COMMERCE_API_KEY",
+)
+
+
 @pytest.fixture
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DATABASE_URL", "COMMERCE_BASE_URL", "USE_REAL_CLOCK"):
+    for name in _CLEARED_VARIABLES:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def real_run_fails(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Replace the real-run function: a test that reaches it by mistake fails instead of touching services."""
+    calls: list[object] = []
+
+    def fake(*args: object, **_kwargs: object) -> int:
+        calls.append(args)
+        raise AssertionError("the real run must not start in this test")
+
+    monkeypatch.setattr(eval_run, "_real_run", fake)
+    return calls
 
 
 def test_dry_run_prints_the_plan_without_any_io(
@@ -225,28 +250,61 @@ def test_dry_run_flags_change_the_estimate(
 
 
 def test_real_run_refuses_without_the_smoke_environment(
-    clean_env: None, capsys: pytest.CaptureFixture[str]
+    no_io: None, clean_env: None, real_run_fails: list[object], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """No database URL, Commerce URL or provider key: a guard refuses with exit 1, one fixed line."""
     assert eval_run.main(["--mode", "single"]) == 1
-    assert "REFUSED" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    lines = out.strip().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("REFUSED: ")
+    # The guard's fixed text only: no database URL, user, password, key or file path.
+    for forbidden in ("postgresql", "@", "gsk_", "AIza", ".env", "\\", "returnpilot_smoke"):
+        assert forbidden not in out
+    assert real_run_fails == []  # the real run never started
 
 
 def test_real_run_refuses_a_wrong_database_name(
-    clean_env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    no_io: None,
+    clean_env: None,
+    real_run_fails: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@localhost:5432/returnpilot")
     monkeypatch.setenv("COMMERCE_BASE_URL", "http://localhost:8003")
     assert eval_run.main(["--mode", "single"]) == 1
-    assert "REFUSED" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "REFUSED" in out and "pw" not in out and "5432" not in out
+    assert real_run_fails == []
 
 
-def test_real_run_is_not_implemented_yet(
-    clean_env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_main_calls_the_real_run_function_for_a_real_run(
+    no_io: None, clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guards pass with a smoke-looking environment (nothing is connected); _real_run is a fake."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@localhost:5432/returnpilot_smoke")
+    monkeypatch.setenv("COMMERCE_BASE_URL", "http://localhost:8003")
+    seen: list[tuple[object, ...]] = []
+
+    def fake(*args: object, **_kwargs: object) -> int:
+        seen.append(args)
+        return 7
+
+    monkeypatch.setattr(eval_run, "_real_run", fake)
+    assert eval_run.main(["--mode", "single", "--only", "dnr_clean_01"]) == 7  # its exit code is passed on
+    assert len(seen) == 1
+    args, plan, by_id = seen[0]
+    assert args.mode == "single" and plan.mode == "single"  # type: ignore[attr-defined]
+    assert list(by_id) == ["dnr_clean_01"]  # type: ignore[call-overload]
+
+
+def test_main_does_not_call_the_real_run_function_for_a_dry_run(
+    no_io: None, clean_env: None, real_run_fails: list[object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@localhost:5432/returnpilot_smoke")
     monkeypatch.setenv("COMMERCE_BASE_URL", "http://localhost:8003")
-    assert eval_run.main(["--mode", "single"]) == 2
-    assert "not implemented yet" in capsys.readouterr().out
+    assert eval_run.main(["--mode", "single", "--only", "dnr_clean_01", "--dry-run"]) == 0
+    assert real_run_fails == []
 
 
 @pytest.mark.parametrize(

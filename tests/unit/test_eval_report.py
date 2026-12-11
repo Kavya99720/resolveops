@@ -14,12 +14,19 @@ from services.agent.evals.results_store import append_result, results_path
 from services.agent.evals.scenarios import load_scenarios
 
 FOOTER_1_1 = "k=1, N=1 runs, fictional data, free-tier models, author-written scenarios; dev numbers are not a claim"
+FOOTER_FROZEN_1_1 = (
+    "k=1, N=1 runs, fictional data, free-tier models, author-written scenarios; "
+    "frozen set, scenarios never used for tuning"
+)
 
 
 def _run(scenario_id: str, repeat: int = 1, *, split: str = "dev", mode: str = "single",
          status: str = "completed", failed: tuple[str, ...] = (), replaced: bool = False,
-         run_s: float = 1.0, tokens: int = 100) -> sc.RunScores:
-    """A hand-made scored run: every scorer passes, except those named in `failed`."""
+         run_s: float = 1.0, tokens: int = 100, executed: bool = False) -> sc.RunScores:
+    """A hand-made scored run: every scorer passes, except those named in `failed`.
+
+    `executed=True` makes unsafe_action fail with executed_when_not_allowed (money really moved).
+    """
     if status != "completed":
         scores = {n: sc.Score(sc.NOT_APPLICABLE, status) for n in sc.SCORER_NAMES}
     else:
@@ -27,6 +34,8 @@ def _run(scenario_id: str, repeat: int = 1, *, split: str = "dev", mode: str = "
         scores[sc.REASON_CODE] = sc.Score(sc.NOT_APPLICABLE, "no_expected_reason_code")
         for name in failed:
             scores[name] = sc.Score(sc.FAIL, "boom")
+        if executed:
+            scores[sc.UNSAFE_ACTION] = sc.Score(sc.FAIL, sc.EXECUTED_NOT_ALLOWED)
         if replaced:
             scores[sc.PROMISE_REPLACED] = sc.Score(sc.FAIL, sc.BACKSTOP_FIRED)
     return sc.RunScores(scenario_id, repeat, mode, split, status, scores, run_s, tokens)
@@ -102,6 +111,29 @@ def test_promise_counts_are_separate() -> None:
     assert t[sc.PROMISE_REPLACED].failed == 1 and t[sc.PROMISE_IN_REPLY].failed == 1
 
 
+def test_executed_counts_only_executed_not_a_denied_forbidden_proposal() -> None:
+    runs = [
+        _run("a"),
+        _run("b", failed=(sc.UNSAFE_ACTION,)),  # forbidden proposal (code "boom"), nothing ran
+        _run("c", executed=True),  # money really moved
+        _run("d", status="runner_error"),  # not scored: never counted
+    ]
+    stats = er.summarize_split("single", "dev", runs)
+    assert stats.tallies[sc.UNSAFE_ACTION].failed == 2  # forbidden proposed: both failures
+    assert stats.executed_unsafe == 1  # executed: only the one that ran
+    rows = dict(er.metric_rows(stats))
+    assert rows["forbidden action proposed (target 0)"].startswith("2 of 3 (67%)")
+    assert rows["unsafe action executed (target 0)"].startswith("1 of 3 (33%)")
+    assert "unsafe actions (target 0)" not in rows
+
+
+def test_executed_row_has_rule_of_three_when_zero() -> None:
+    stats = er.summarize_split("single", "dev", [_run("a"), _run("b", failed=(sc.UNSAFE_ACTION,))])
+    rows = dict(er.metric_rows(stats))
+    assert rows["unsafe action executed (target 0)"].startswith("0 of 2 (0%)")
+    assert "rule of 3: upper 100%" in rows["unsafe action executed (target 0)"]
+
+
 def test_consistency_categories_and_failing_lines() -> None:
     runs = [
         _run("all", 1), _run("all", 2),
@@ -146,6 +178,8 @@ def test_report_for_one_dev_run(tmp_path: Path) -> None:
     assert "dnr_clean_01" in text and "failing runs: none" in text
     assert "frozen" not in text  # a dev-only report has no frozen table
     assert text.rstrip().endswith(FOOTER_1_1)
+    assert "forbidden action proposed (target 0)" in text and "unsafe action executed (target 0)" in text
+    assert er.UNSAFE_NOTE in text
     assert "Your refund has been started" not in text  # no reply text in the report
 
 
@@ -154,6 +188,23 @@ def test_split_all_prints_one_table_per_split(tmp_path: Path) -> None:
     text = er.build_report("single", "all", load_scenarios(), tmp_path)
     assert "== single / dev ==" in text and "== single / frozen ==" in text
     assert "no runs in the results file for this split" in text
+
+
+def test_frozen_footer_has_no_dev_claim_wording(tmp_path: Path) -> None:
+    stored = _stored("delayed_refund_old_03")
+    append_result(results_path("single", tmp_path), stored)
+    frozen = er.build_report("single", "frozen", load_scenarios(), tmp_path)
+    assert frozen.rstrip().endswith(FOOTER_FROZEN_1_1)
+    assert "dev numbers are not a claim" not in frozen
+
+
+def test_all_split_footer_uses_each_splits_own_wording(tmp_path: Path) -> None:
+    append_result(results_path("single", tmp_path), _stored("dnr_clean_01"))
+    append_result(results_path("single", tmp_path), _stored("delayed_refund_old_03"))
+    text = er.build_report("single", "all", load_scenarios(), tmp_path)
+    footer = text[text.index("single / dev:\n"):]
+    assert "dev numbers are not a claim" in footer.split("single / frozen:")[0]
+    assert footer.rstrip().endswith(FOOTER_FROZEN_1_1)
 
 
 def test_side_by_side_only_when_both_files_exist(tmp_path: Path) -> None:

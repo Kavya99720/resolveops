@@ -48,10 +48,12 @@ class MessageIn(_Request):
 
 
 class MessageOut(_Response):
-    """The reply and how the turn ended (answered, clarify, step_cap, llm_cap, llm_down)."""
+    """The reply, how the turn ended (answered, clarify, step_cap, llm_cap, llm_down), and the
+    evidence lines: short facts about the customer's own orders, written by code (never by the model)."""
 
     reply: str
     ended_reason: str
+    evidence: list[str]
 
 
 # ---------- ops ----------

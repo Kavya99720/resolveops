@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session as DbSession
 from services.agent.actions.evidence import EvidenceBuilder
 from services.agent.actions.executor import Executor
 from services.agent.actions.service import ActionService
+from services.agent.api.evidence import build_evidence_lines
 from services.agent.gateway.models import PolicyConfig
 from services.agent.llm.groq_client import LlmClient
 from services.agent.session import Session
@@ -84,6 +85,7 @@ class TurnResult:
     reply: str
     ended_reason: EndedReason
     summary: TurnSummary
+    evidence: tuple[str, ...] = ()  # code-written lines from this turn's own tool results
 
 
 def commerce_factory(settings: AgentSettings) -> Callable[[], CommerceClient]:
@@ -207,6 +209,7 @@ class AgentRunner:
             decision_made=state["outcome"] is not None,
             llm_turn=llm_turn,
             gateway_decision=_gateway_decision(state["outcome"]),
+            evidence=tuple(build_evidence_lines(state["tool_results"])),
         )
 
     def _new_action_service(
@@ -241,6 +244,7 @@ class AgentRunner:
         decision_made: bool = False,
         llm_turn: Any = None,
         gateway_decision: str | None = None,
+        evidence: tuple[str, ...] = (),
     ) -> TurnResult:
         """Write the turn summary (no message text) and build the result.
 
@@ -265,7 +269,7 @@ class AgentRunner:
             gateway_decision=gateway_decision,
         )
         self._recorder.record_turn(summary)
-        return TurnResult(reply, reason, summary)
+        return TurnResult(reply, reason, summary, evidence)
 
 
 def _gateway_decision(outcome: Any) -> str | None:

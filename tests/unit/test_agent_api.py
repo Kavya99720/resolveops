@@ -146,7 +146,11 @@ def test_a_message_runs_a_turn_and_returns_only_reply_and_reason(world) -> None:
         session_id = new_session(client)
         response = client.post(f"/api/sessions/{session_id}/messages", json={"text": "help"})
     assert response.status_code == 200
-    assert response.json() == {"reply": "Which order do you mean?", "ended_reason": "clarify"}
+    assert response.json() == {
+        "reply": "Which order do you mean?",
+        "ended_reason": "clarify",
+        "evidence": [],
+    }
 
 
 def test_an_action_turn_stores_a_request_and_the_reply_ends_with_the_code_sentence(world) -> None:
@@ -193,7 +197,7 @@ def test_the_input_guard_answers_without_a_model_call(world) -> None:
         long = client.post(f"/api/sessions/{session_id}/messages", json={"text": "a" * 1001})
         huge = client.post(f"/api/sessions/{session_id}/messages", json={"text": "a" * 5001})
     assert blank.json()["reply"] == EMPTY_MESSAGE
-    assert long.json() == {"reply": TOO_LONG_MESSAGE, "ended_reason": "clarify"}
+    assert long.json() == {"reply": TOO_LONG_MESSAGE, "ended_reason": "clarify", "evidence": []}
     assert huge.status_code == 422
     assert world.model.requests == []
 

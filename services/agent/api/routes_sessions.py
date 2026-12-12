@@ -36,4 +36,8 @@ def post_message(session_id: str, body: MessageIn, state: State) -> MessageOut:
         result = state.runner.run_turn(stored.session, body.text)
     finally:
         stored.lock.release()
-    return MessageOut(reply=result.reply, ended_reason=result.ended_reason.value)
+    return MessageOut(
+        reply=result.reply,
+        ended_reason=result.ended_reason.value,
+        evidence=list(result.evidence),
+    )

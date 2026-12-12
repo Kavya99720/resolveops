@@ -1,5 +1,11 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+
+import { createApiClient } from "./api/client";
+import type { ApiClient } from "./api/client";
+import { ChatScreen } from "./chat/ChatScreen";
+import { CustomerPicker } from "./chat/CustomerPicker";
+import type { ActiveSession } from "./chat/demoCustomers";
 
 type TabId = "customer" | "ops";
 
@@ -8,22 +14,16 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "ops", label: "Ops" },
 ];
 
-const PLACEHOLDERS: Record<TabId, { mark: string; title: string; text: string }> = {
-  customer: {
-    mark: "C",
-    title: "Customer chat",
-    text: "Pick a demo customer and ask about an order. This screen arrives in the next step.",
-  },
-  ops: {
-    mark: "O",
-    title: "Ops approvals",
-    text: "Review and decide requests that need a person. This screen arrives in a later step.",
-  },
-};
+export interface AppProps {
+  /** Tests (and later steps) can pass their own client. */
+  client?: ApiClient;
+}
 
-/** The app shell: header, accessible tabs (plain state, no router), content area, footer. */
-export default function App() {
+/** The app shell: header with tabs (plain state, no router) and the content area. */
+export default function App({ client: injected }: AppProps) {
+  const client = useMemo(() => injected ?? createApiClient(), [injected]);
   const [tab, setTab] = useState<TabId>("customer");
+  const [session, setSession] = useState<ActiveSession | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({ customer: null, ops: null });
 
   /** Arrow keys, Home and End move between tabs (the WAI-ARIA tabs pattern). */
@@ -41,41 +41,32 @@ export default function App() {
     tabRefs.current[nextId]?.focus();
   }
 
-  const placeholder = PLACEHOLDERS[tab];
-
   return (
     <div className="app">
       <header className="app-header">
-        <div className="app-header-inner">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              R
-            </span>
-            <div className="brand-text">
-              <span className="brand-name">ReturnPilot</span>
-              <span className="brand-sub">DemoMart support</span>
-            </div>
-          </div>
-          <div className="tabs" role="tablist" aria-label="Screens" onKeyDown={onKeyDown}>
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                ref={(el) => {
-                  tabRefs.current[t.id] = el;
-                }}
-                type="button"
-                role="tab"
-                id={`tab-${t.id}`}
-                aria-selected={tab === t.id}
-                aria-controls={`panel-${t.id}`}
-                tabIndex={tab === t.id ? 0 : -1}
-                className="tab"
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+        <div className="brand">
+          <span className="brand-name">DemoMart Support</span>
+          <span className="brand-sub">resolved by ReturnPilot</span>
+        </div>
+        <div className="tabs" role="tablist" aria-label="Screens" onKeyDown={onKeyDown}>
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              ref={(el) => {
+                tabRefs.current[t.id] = el;
+              }}
+              type="button"
+              role="tab"
+              id={`tab-${t.id}`}
+              aria-selected={tab === t.id}
+              aria-controls={`panel-${t.id}`}
+              tabIndex={tab === t.id ? 0 : -1}
+              className="tab"
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
       </header>
 
@@ -84,20 +75,27 @@ export default function App() {
           role="tabpanel"
           id={`panel-${tab}`}
           aria-labelledby={`tab-${tab}`}
-          tabIndex={0}
-          className="card"
+          className="tab-panel"
         >
-          <div className="empty-state">
-            <span className="empty-state-mark" aria-hidden="true">
-              {placeholder.mark}
-            </span>
-            <h1>{placeholder.title}</h1>
-            <p>{placeholder.text}</p>
-          </div>
+          {tab === "customer" ? (
+            session ? (
+              <ChatScreen
+                key={session.sessionId}
+                client={client}
+                session={session}
+                onChangeCustomer={() => setSession(null)}
+              />
+            ) : (
+              <CustomerPicker client={client} onPicked={setSession} />
+            )
+          ) : (
+            <div className="placeholder">
+              <h1>Ops approvals</h1>
+              <p>Review and decide requests that need a person. This screen arrives in a later step.</p>
+            </div>
+          )}
         </section>
       </main>
-
-      <footer className="app-footer">Demo project. Fictional store. Not real support.</footer>
     </div>
   );
 }

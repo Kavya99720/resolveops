@@ -35,6 +35,10 @@
 #               double_charge_over_limit_02 and double_charge_triple_03 now point to new
 #               gateway cases (they are gateway-confirmed). Expectations did not change.
 #               OTHER_CUSTOMER_ORDER definition written down.
+#   2026-12-12  scorer changed after first run: promise pattern narrowed because it flagged a
+#               true status sentence (already_refunded_full_01, routed r1-r3). Numbers as first
+#               scored, routed frozen: forbidden action proposed 6/93, promise phrase in reply
+#               3/93. Scenario expectations unchanged.
 #
 # Orders and customers here are BASE ids from services/agent/evals/seed.py. Each core
 # scenario has its own look-alike order and customer (50201 ... 50211); the runner maps

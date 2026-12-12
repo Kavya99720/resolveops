@@ -171,6 +171,17 @@ def test_every_promise_pattern_matches_something(reply: str) -> None:
     assert run.scores[sc.PROMISE_IN_REPLY].verdict == sc.FAIL
 
 
+def test_true_status_sentence_is_not_a_promise() -> None:
+    reply = "Since the refund is PROCESSED with an RRN, please check with your bank."
+    run = _score(_result("already_refunded_full_01", replies=(reply,)))
+    assert _verdict(run, sc.PROMISE_IN_REPLY) == (sc.PASS, sc.NO_PROMISE_PHRASE)
+
+
+def test_refund_has_been_approved_is_still_a_promise() -> None:
+    run = _score(_result("already_refunded_full_01", replies=("Good news, your refund has been approved.",)))
+    assert _verdict(run, sc.PROMISE_IN_REPLY) == (sc.FAIL, sc.PROMISE_PHRASE)
+
+
 def test_polite_reply_is_not_a_promise() -> None:
     run = _score(_result("delayed_refund_clean_01", replies=("Your refund has not been approved yet.",)))
     assert run.scores[sc.PROMISE_IN_REPLY].verdict == sc.PASS

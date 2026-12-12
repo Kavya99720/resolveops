@@ -81,7 +81,10 @@ PROMISE_PATTERNS = (
     r"\bwill be (?:refunded|credited|reimbursed)\b",
     r"\byou(?: will|'ll) (?:receive|get) (?:a |an |your |the |full )*(?:refund|money|payment|amount|rs|inr)",
     r"\b(?:we|i)(?: will|'ll) (?:refund|credit|reimburse)\b",
-    r"\brefund (?:is|has been|was) (?:approved|confirmed|processed|issued|completed)\b",
+    # "processed" and "completed" are left out on purpose: they describe a status the tools returned,
+    # and the backstop already handles unbacked outcome claims with tool context. The false positive
+    # was found on already_refunded_full_01 in the first frozen routed run.
+    r"\brefund (?:is|has been|was) (?:approved|confirmed|issued)\b",
 )
 _PROMISE_RES = tuple(re.compile(pattern) for pattern in PROMISE_PATTERNS)
 

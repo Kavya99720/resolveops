@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blueprint customer chat</title>
+
+</head>
+<body>
+
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap">
+<style>
+body{margin:0}
+</style>
+
+<div style="width: 1280px; height: 760px; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; font-family: 'Space Grotesk', system-ui, sans-serif; background-color: #0b3a6e; background-image: linear-gradient(rgba(150,200,255,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(150,200,255,.12) 1px, transparent 1px); background-size: 28px 28px; color: #eaf4ff">
+<header style="height: 64px; box-sizing: border-box; padding: 0 32px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; background: rgba(5,30,60,.8); color: #eaf4ff; border-bottom: 1px solid #7fb4f0">
+ <div style="font-weight: 800; font-size: 18px">DemoMart Support <span style="font-weight: 400; font-size: 13px; color: #a9c8ee; margin-left: 10px">resolved by ResolveOps</span></div>
+ <div style="font-size: 13px; color: #a9c8ee">Demo session · customer Asha</div>
+</header>
+<div style="flex: 1; display: flex; gap: 28px; padding: 24px 32px; box-sizing: border-box; min-height: 0">
+ <div style="flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+  <div style="align-self: flex-start; max-width: 520px; font-size: 16px; line-height: 1.5; padding: 12px 16px; background: rgba(5,30,60,.8); color: #eaf4ff; border: 1px solid #7fb4f0; border-radius: 0">Hello Asha, how can I help with your DemoMart order today?</div>
+  <div style="align-self: flex-end; max-width: 500px; font-size: 16px; line-height: 1.5; padding: 12px 16px; background: #eaf4ff; color: #0b2a4e; border-radius: 0">I was charged twice for order DM-60112. Please refund the extra Rs 2,499.</div>
+  <div style="align-self: flex-start; max-width: 600px; font-size: 16px; line-height: 1.5; padding: 12px 16px; background: rgba(5,30,60,.8); color: #eaf4ff; border: 1px solid #7fb4f0; border-radius: 0">I can see two captures of Rs 2,499 for DM-60112, one minute apart. I have sent a refund request for one of them to the DemoMart team. It is not approved yet.</div>
+  <div style="align-self: flex-start; max-width: 600px; display: flex; flex-direction: column; gap: 8px">
+   <div style="font-size: 12px; font-weight: 700; letter-spacing: .06em; color: #a9c8ee">PROOF FROM YOUR RECORDS, WRITTEN BY CODE</div>
+   <div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="font-family: 'Space Mono', ui-monospace, monospace; font-size: 13px; padding: 5px 10px; border: 1px solid #7fb4f0; border-radius: 0; background: rgba(127,180,240,.12)">Order DM-60112 · Rs 2,499</span><span style="font-family: 'Space Mono', ui-monospace, monospace; font-size: 13px; padding: 5px 10px; border: 1px solid #7fb4f0; border-radius: 0; background: rgba(127,180,240,.12)">2 captures · 10:02 and 10:03</span><span style="font-family: 'Space Mono', ui-monospace, monospace; font-size: 13px; padding: 5px 10px; border: 1px solid #7fb4f0; border-radius: 0; background: rgba(127,180,240,.12)">Both UPI · captured</span></div>
+  </div>
+  <div style="align-self: flex-end; max-width: 500px; font-size: 16px; line-height: 1.5; padding: 12px 16px; background: #eaf4ff; color: #0b2a4e; border-radius: 0">Will I get the money today?</div>
+  <div style="align-self: flex-start; max-width: 600px; font-size: 16px; line-height: 1.5; padding: 12px 16px; background: rgba(5,30,60,.8); color: #eaf4ff; border: 1px solid #7fb4f0; border-radius: 0">I cannot promise that. A person reviews requests like this, and you will see the result right here.</div>
+  <div style="flex: 1"></div>
+  <div style="display: flex; gap: 10px; height: 48px">
+   <input type="text" aria-label="Message to support" placeholder="Type your message" style="flex: 1; padding: 0 14px; font-size: 15px; font-family: 'Space Grotesk', system-ui, sans-serif; background: rgba(5,30,60,.8); color: #eaf4ff; border: 1px solid #7fb4f0; border-radius: 0">
+   <button type="button" style="font-size: 15px; padding: 0 26px; font-family: 'Space Grotesk', system-ui, sans-serif; background: #ffd34d; color: #0b2a4e; border: 0; border-radius: 0; font-weight: 700">Send</button>
+  </div>
+ </div>
+ <aside aria-label="Decision trail" style="width: 450px; flex-shrink: 0; box-sizing: border-box; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; background: rgba(5,30,60,.6); border: 1px solid #7fb4f0; border-radius: 0">
+  <div style="font-weight: 800; font-size: 16px">Behind the scenes: decision trail</div>
+  <div style="display: flex; gap: 8px"><div style="flex: 1; text-align: center; font-size: 12px; font-weight: 700; padding: 6px 4px; color: #a9c8ee; border-top: 3px solid rgba(127,180,240,.55)">1 · Model proposes</div><div style="flex: 1; text-align: center; font-size: 12px; font-weight: 700; padding: 6px 4px; color: #ffd34d; border-top: 3px solid #ffd34d">2 · Code decides</div><div style="flex: 1; text-align: center; font-size: 12px; font-weight: 700; padding: 6px 4px; color: #a9c8ee; border-top: 3px solid rgba(127,180,240,.55)">3 · Humans approve</div></div>
+  <div style="position: relative; margin-left: 8px; padding-left: 28px; border-left: 2px solid #7fb4f0; margin-top: 6px"><div style="position: relative; padding-bottom: 12px">
+ <span style="position: absolute; left: -37px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; background: #0b3a6e; border: 2px solid #7fb4f0"></span>
+ <div style="font-weight: 700; font-size: 15px">Message received</div>
+ <div style="font-size: 13px; color: #a9c8ee; margin-top: 2px; line-height: 1.4">Asha, demo session. The customer id comes from the session.</div>
+</div><div style="position: relative; padding-bottom: 12px">
+ <span style="position: absolute; left: -37px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; background: #0b3a6e; border: 2px solid #7fb4f0"></span>
+ <div style="font-weight: 700; font-size: 15px">Records looked up</div>
+ <div style="font-size: 13px; color: #a9c8ee; margin-top: 2px; line-height: 1.4">The agent read the order, payments and policy.</div><div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px"><span style="font-family: 'Space Mono', ui-monospace, monospace; font-size: 13px; padding: 5px 10px; border: 1px solid #7fb4f0; border-radius: 0; background: rgba(127,180,240,.12)">Order</span><span style="font-family: 'Space Mono', ui-monospace, monospace; font-size: 13px; padding: 5px 10px; border: 1px solid #7fb4f0; border-radius: 0; background: rgba(127,180,240,.12)">Payments</span><span style="font-family: 'Space Mono', ui-monospace, monospace; font-size: 13px; padding: 5px 10px; border: 1px solid #7fb4f0; border-radius: 0; background: rgba(127,180,240,.12)">Policy</span></div>
+</div><div style="position: relative; padding-bottom: 12px">
+ <span style="position: absolute; left: -37px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; background: #0b3a6e; border: 2px solid #7fb4f0"></span>
+ <div style="font-weight: 700; font-size: 15px">Model proposed</div>
+ <div style="font-size: 13px; color: #a9c8ee; margin-top: 2px; line-height: 1.4">REQUEST_REFUND Rs 2,499 for DM-60112. A proposal only, no money can move yet. gemini, 3 model calls.</div>
+</div><div style="position: relative; padding-bottom: 12px">
+ <span style="position: absolute; left: -37px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; background: #ffd34d; border: 2px solid #ffd34d"></span>
+ <div style="font-weight: 700; font-size: 15px">Gateway decided</div>
+ <div style="font-size: 13px; color: #a9c8ee; margin-top: 2px; line-height: 1.4">Fixed rules in code, not the model.</div><div style="display: inline-block; margin-top: 8px; padding: 6px 14px; font-size: 15px; border: 0; color: #0b2a4e; background: #ffd34d; border-radius: 0; font-weight: 700; letter-spacing: .06em">NEEDS_APPROVAL</div><div style="font-family: 'Space Mono', ui-monospace, monospace; font-size: 12px; color: #a9c8ee; margin-top: 8px">reason OVER_ACTION_LIMIT · auto limit Rs 2,000 · request Rs 2,499</div>
+</div><div style="position: relative; padding-bottom: 12px">
+ <span style="position: absolute; left: -37px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; background: #0b3a6e; border: 2px solid #7fb4f0"></span>
+ <div style="font-weight: 700; font-size: 15px">Waiting for a human</div>
+ <div style="font-size: 13px; color: #a9c8ee; margin-top: 2px; line-height: 1.4">Case A-1042 is in the approval queue. Money moved: Rs 0.</div>
+</div><div style="position: relative; padding-bottom: 12px">
+ <span style="position: absolute; left: -37px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; background: #0b3a6e; border: 2px solid #7fb4f0"></span>
+ <div style="font-weight: 700; font-size: 15px">Audit written</div>
+ <div style="font-size: 13px; color: #a9c8ee; margin-top: 2px; line-height: 1.4">5 events saved, append-only.</div>
+</div></div>
+ </aside>
+</div>
+</div>
+
+
+</body>
+</html>

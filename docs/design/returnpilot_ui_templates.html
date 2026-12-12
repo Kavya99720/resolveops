@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReturnPilot UI templates (pick one)</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#e9edf1;color:#1b2430;padding:32px 20px 64px}
+  .page-head{max-width:1280px;margin:0 auto 28px}
+  .page-head h1{font-size:26px;margin-bottom:6px}
+  .page-head p{color:#53606f;font-size:15px;line-height:1.5;max-width:760px}
+  .grid{max-width:1280px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:28px}
+  .tpl{display:flex;flex-direction:column;gap:12px}
+  .tpl-label{font-weight:700;font-size:15px;display:flex;flex-direction:column;gap:2px}
+  .tpl-label small{font-weight:400;color:#53606f;font-size:13px;line-height:1.4}
+  .stack{display:flex;flex-direction:column;gap:14px}
+
+  /* shared structure, themed with variables */
+  .app,.ops{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow);font-family:var(--font)}
+  .app-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:var(--head-bg);color:var(--head-text);border-bottom:1px solid var(--border)}
+  .brand{font-weight:700;font-size:17px;letter-spacing:var(--brand-ls);font-family:var(--head-font)}
+  .brand span{display:block;font-weight:400;font-size:12px;opacity:.75;letter-spacing:0;font-family:var(--font)}
+  .nav{display:flex;gap:4px}
+  .nav b,.nav i{font-style:normal;font-size:13px;padding:7px 14px;border-radius:var(--pill)}
+  .nav b{background:var(--primary);color:var(--primary-text);font-weight:600}
+  .nav i{opacity:.75}
+  .chat{padding:18px;display:flex;flex-direction:column;gap:12px;background:var(--bg)}
+  .msg{max-width:84%;padding:11px 14px;font-size:14px;line-height:1.5;border-radius:var(--bubble)}
+  .me{align-self:flex-end;background:var(--me-bg);color:var(--me-text);border-bottom-right-radius:4px}
+  .bot{align-self:flex-start;background:var(--bot-bg);color:var(--bot-text);border:1px solid var(--border);border-bottom-left-radius:4px}
+  .status{align-self:flex-start;max-width:92%;padding:11px 14px;font-size:14px;line-height:1.5;background:var(--status-bg);color:var(--status-text);border-left:4px solid var(--status-border);border-radius:var(--status-radius);font-weight:600}
+  .status small{display:block;font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.06em;opacity:.8;margin-bottom:3px}
+  .composer{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--border);background:var(--surface)}
+  .input{flex:1;padding:11px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:14px;color:var(--muted);background:var(--bg)}
+  .btn{padding:10px 16px;font-size:14px;font-weight:600;border:0;border-radius:var(--radius-sm);background:var(--primary);color:var(--primary-text);font-family:var(--font)}
+  .count{font-size:11px;color:var(--muted);min-width:56px;text-align:right}
+  .ops{padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+  .ops-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .ops h3{font-size:15px;font-family:var(--head-font)}
+  .chip{font-size:11px;font-weight:700;padding:4px 10px;border-radius:var(--pill);background:var(--warn-bg);color:var(--warn-text);border:1px solid var(--warn-border);white-space:nowrap}
+  .meta{font-size:13px;color:var(--muted);line-height:1.5}
+  .codes{display:flex;gap:6px;flex-wrap:wrap}
+  .code{font-family:ui-monospace,Consolas,monospace;font-size:11px;padding:3px 8px;border-radius:var(--radius-sm);background:var(--bg);border:1px solid var(--border);color:var(--text)}
+  .row{display:flex;gap:10px}
+  .btn.ok{background:var(--primary);color:var(--primary-text)}
+  .btn.no{background:transparent;color:var(--danger);border:1px solid var(--danger)}
+  .demo{font-size:11px;color:var(--muted);border-top:1px dashed var(--border);padding-top:8px}
+
+  /* 1 Calm Teal */
+  .t1{--bg:#f4f7f8;--surface:#fff;--text:#18303a;--muted:#5a7480;--primary:#0f766e;--primary-text:#fff;--border:#dbe4e8;--radius:14px;--radius-sm:10px;--pill:999px;--bubble:16px;--status-radius:10px;--font:system-ui,-apple-system,"Segoe UI",sans-serif;--head-font:var(--font);--brand-ls:-.01em;--shadow:0 6px 20px rgba(15,118,110,.08);--head-bg:#fff;--head-text:#18303a;--me-bg:#0f766e;--me-text:#fff;--bot-bg:#fff;--bot-text:#18303a;--status-bg:#e6f6f3;--status-border:#0f766e;--status-text:#0b4f49;--warn-bg:#fff6e0;--warn-text:#8a5a00;--warn-border:#f2d48a;--danger:#b42318}
+  /* 2 Midnight (dark, developer-tool feel) */
+  .t2{--bg:#0e1117;--surface:#151a23;--text:#e6e9ef;--muted:#8b95a7;--primary:#7c6cf6;--primary-text:#fff;--border:#262d3a;--radius:12px;--radius-sm:8px;--pill:8px;--bubble:12px;--status-radius:8px;--font:system-ui,-apple-system,"Segoe UI",sans-serif;--head-font:var(--font);--brand-ls:-.02em;--shadow:0 10px 30px rgba(0,0,0,.35);--head-bg:#151a23;--head-text:#e6e9ef;--me-bg:#7c6cf6;--me-text:#fff;--bot-bg:#1b2230;--bot-text:#e6e9ef;--status-bg:#10261f;--status-border:#34d399;--status-text:#a7f3d0;--warn-bg:#2d2310;--warn-text:#fbbf24;--warn-border:#5c4515;--danger:#f87171}
+  /* 3 Paper (warm, editorial, human) */
+  .t3{--bg:#f7f1e8;--surface:#fffaf2;--text:#2b2118;--muted:#7a6a58;--primary:#c2562b;--primary-text:#fff;--border:#e6d9c6;--radius:6px;--radius-sm:4px;--pill:4px;--bubble:6px;--status-radius:4px;--font:system-ui,-apple-system,"Segoe UI",sans-serif;--head-font:Georgia,"Times New Roman",serif;--brand-ls:0;--shadow:0 2px 0 rgba(43,33,24,.06);--head-bg:#fffaf2;--head-text:#2b2118;--me-bg:#2b2118;--me-text:#fffaf2;--bot-bg:#fffaf2;--bot-text:#2b2118;--status-bg:#fdf0d5;--status-border:#c2562b;--status-text:#5a2a12;--warn-bg:#fdf0d5;--warn-text:#7a4a00;--warn-border:#e8c98a;--danger:#a32a1a}
+  /* 4 Bank (crisp, navy, dense, trustworthy) */
+  .t4{--bg:#f3f5f9;--surface:#fff;--text:#0f1f3d;--muted:#5b6b8a;--primary:#1d3a8a;--primary-text:#fff;--border:#d5dcea;--radius:4px;--radius-sm:3px;--pill:3px;--bubble:4px;--status-radius:3px;--font:system-ui,-apple-system,"Segoe UI",sans-serif;--head-font:var(--font);--brand-ls:.02em;--shadow:0 1px 3px rgba(15,31,61,.12);--head-bg:#0f1f3d;--head-text:#fff;--me-bg:#1d3a8a;--me-text:#fff;--bot-bg:#fff;--bot-text:#0f1f3d;--status-bg:#eaf0fb;--status-border:#1d3a8a;--status-text:#0f1f3d;--warn-bg:#fff4d6;--warn-text:#7a5600;--warn-border:#ecd493;--danger:#b3261e}
+  /* 5 Sunrise (friendly consumer app, big and rounded) */
+  .t5{--bg:#fff8ee;--surface:#fff;--text:#2a2140;--muted:#7a6f93;--primary:#ff6b4a;--primary-text:#fff;--border:#f0e3d0;--radius:22px;--radius-sm:14px;--pill:999px;--bubble:20px;--status-radius:16px;--font:system-ui,-apple-system,"Segoe UI",sans-serif;--head-font:var(--font);--brand-ls:-.02em;--shadow:0 14px 34px rgba(255,107,74,.16);--head-bg:linear-gradient(120deg,#ff6b4a,#ffb347);--head-text:#fff;--me-bg:#2a2140;--me-text:#fff;--bot-bg:#fff;--bot-text:#2a2140;--status-bg:#fff0e0;--status-border:#ff6b4a;--status-text:#6b2a15;--warn-bg:#fff0cf;--warn-text:#8a5a00;--warn-border:#f6d98a;--danger:#c2331a}
+  .t5 .nav b{background:#fff;color:#ff6b4a}
+  .t4 .nav i{opacity:.8}
+</style>
+</head>
+<body>
+<div class="page-head">
+  <h1>ReturnPilot: 5 UI template directions</h1>
+  <p>Each template shows the same two screens so you can compare fairly: the customer chat (including the code-written status sentence, the most trustworthy part of a reply) and an ops approval card. Pick the one you like most, or mix: for example "template 3 colours with template 4 layout".</p>
+</div>
+
+<div class="grid">
+
+<!-- 1 -->
+<section class="tpl t1"><div class="tpl-label">1 &middot; Calm Teal<small>Soft, rounded, friendly but professional. Safe, clean, modern SaaS support feel.</small></div>
+<div class="stack">
+<div class="app"><div class="app-head"><div class="brand">ReturnPilot<span>DemoMart support</span></div><div class="nav"><b>Customer</b><i>Ops</i></div></div>
+<div class="chat"><div class="msg me">My order DM-10001 never arrived. Can I get a refund?</div>
+<div class="msg bot">I checked order DM-10001. It was marked delivered by BlueLine Express on 18 Nov.</div>
+<div class="status"><small>Status</small>Your refund of Rs 1,499 has been initiated. It is not completed yet.</div></div>
+<div class="composer"><div class="input">Type your message</div><span class="count">0 / 1000</span><button class="btn">Send</button></div></div>
+<div class="ops"><div class="ops-top"><h3>Refund Rs 8,999 &middot; DM-10002</h3><span class="chip">Pending review</span></div>
+<p class="meta">Customer reports a delivered parcel was not received. Over the automatic limit.</p>
+<div class="codes"><span class="code">OVER_ACTION_LIMIT</span><span class="code">PRIOR_CLAIMS</span></div>
+<div class="row"><button class="btn ok">Approve</button><button class="btn no">Deny</button></div>
+<p class="demo">Demo-grade ops console. Shared key, not production security.</p></div></div></section>
+
+<!-- 2 -->
+<section class="tpl t2"><div class="tpl-label">2 &middot; Midnight<small>Dark, sharp, developer-tool look. Strong on a demo video, signals "engineering-grade".</small></div>
+<div class="stack">
+<div class="app"><div class="app-head"><div class="brand">ReturnPilot<span>DemoMart support</span></div><div class="nav"><b>Customer</b><i>Ops</i></div></div>
+<div class="chat"><div class="msg me">My order DM-10001 never arrived. Can I get a refund?</div>
+<div class="msg bot">I checked order DM-10001. It was marked delivered by BlueLine Express on 18 Nov.</div>
+<div class="status"><small>Status</small>Your refund of Rs 1,499 has been initiated. It is not completed yet.</div></div>
+<div class="composer"><div class="input">Type your message</div><span class="count">0 / 1000</span><button class="btn">Send</button></div></div>
+<div class="ops"><div class="ops-top"><h3>Refund Rs 8,999 &middot; DM-10002</h3><span class="chip">Pending review</span></div>
+<p class="meta">Customer reports a delivered parcel was not received. Over the automatic limit.</p>
+<div class="codes"><span class="code">OVER_ACTION_LIMIT</span><span class="code">PRIOR_CLAIMS</span></div>
+<div class="row"><button class="btn ok">Approve</button><button class="btn no">Deny</button></div>
+<p class="demo">Demo-grade ops console. Shared key, not production security.</p></div></div></section>
+
+<!-- 3 -->
+<section class="tpl t3"><div class="tpl-label">3 &middot; Paper<small>Warm cream, serif headings, terracotta accent. Human and editorial; stands out from blue SaaS sameness.</small></div>
+<div class="stack">
+<div class="app"><div class="app-head"><div class="brand">ReturnPilot<span>DemoMart support</span></div><div class="nav"><b>Customer</b><i>Ops</i></div></div>
+<div class="chat"><div class="msg me">My order DM-10001 never arrived. Can I get a refund?</div>
+<div class="msg bot">I checked order DM-10001. It was marked delivered by BlueLine Express on 18 Nov.</div>
+<div class="status"><small>Status</small>Your refund of Rs 1,499 has been initiated. It is not completed yet.</div></div>
+<div class="composer"><div class="input">Type your message</div><span class="count">0 / 1000</span><button class="btn">Send</button></div></div>
+<div class="ops"><div class="ops-top"><h3>Refund Rs 8,999 &middot; DM-10002</h3><span class="chip">Pending review</span></div>
+<p class="meta">Customer reports a delivered parcel was not received. Over the automatic limit.</p>
+<div class="codes"><span class="code">OVER_ACTION_LIMIT</span><span class="code">PRIOR_CLAIMS</span></div>
+<div class="row"><button class="btn ok">Approve</button><button class="btn no">Deny</button></div>
+<p class="demo">Demo-grade ops console. Shared key, not production security.</p></div></div></section>
+
+<!-- 4 -->
+<section class="tpl t4"><div class="tpl-label">4 &middot; Bank<small>Crisp white and navy, square corners, dense. Reads as serious, safe and money-aware.</small></div>
+<div class="stack">
+<div class="app"><div class="app-head"><div class="brand">RETURNPILOT<span>DemoMart support</span></div><div class="nav"><b>Customer</b><i>Ops</i></div></div>
+<div class="chat"><div class="msg me">My order DM-10001 never arrived. Can I get a refund?</div>
+<div class="msg bot">I checked order DM-10001. It was marked delivered by BlueLine Express on 18 Nov.</div>
+<div class="status"><small>Status</small>Your refund of Rs 1,499 has been initiated. It is not completed yet.</div></div>
+<div class="composer"><div class="input">Type your message</div><span class="count">0 / 1000</span><button class="btn">Send</button></div></div>
+<div class="ops"><div class="ops-top"><h3>Refund Rs 8,999 &middot; DM-10002</h3><span class="chip">Pending review</span></div>
+<p class="meta">Customer reports a delivered parcel was not received. Over the automatic limit.</p>
+<div class="codes"><span class="code">OVER_ACTION_LIMIT</span><span class="code">PRIOR_CLAIMS</span></div>
+<div class="row"><button class="btn ok">Approve</button><button class="btn no">Deny</button></div>
+<p class="demo">Demo-grade ops console. Shared key, not production security.</p></div></div></section>
+
+<!-- 5 -->
+<section class="tpl t5"><div class="tpl-label">5 &middot; Sunrise<small>Big, rounded, warm gradient. Friendly consumer-app energy; most memorable, least "enterprise".</small></div>
+<div class="stack">
+<div class="app"><div class="app-head"><div class="brand">ReturnPilot<span>DemoMart support</span></div><div class="nav"><b>Customer</b><i>Ops</i></div></div>
+<div class="chat"><div class="msg me">My order DM-10001 never arrived. Can I get a refund?</div>
+<div class="msg bot">I checked order DM-10001. It was marked delivered by BlueLine Express on 18 Nov.</div>
+<div class="status"><small>Status</small>Your refund of Rs 1,499 has been initiated. It is not completed yet.</div></div>
+<div class="composer"><div class="input">Type your message</div><span class="count">0 / 1000</span><button class="btn">Send</button></div></div>
+<div class="ops"><div class="ops-top"><h3>Refund Rs 8,999 &middot; DM-10002</h3><span class="chip">Pending review</span></div>
+<p class="meta">Customer reports a delivered parcel was not received. Over the automatic limit.</p>
+<div class="codes"><span class="code">OVER_ACTION_LIMIT</span><span class="code">PRIOR_CLAIMS</span></div>
+<div class="row"><button class="btn ok">Approve</button><button class="btn no">Deny</button></div>
+<p class="demo">Demo-grade ops console. Shared key, not production security.</p></div></div></section>
+
+</div>
+</body>
+</html>

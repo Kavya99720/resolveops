@@ -26,6 +26,8 @@ from services.agent.actions.evidence import EvidenceBuilder
 from services.agent.actions.executor import Executor
 from services.agent.actions.service import ActionService
 from services.agent.api.evidence import build_evidence_lines
+from services.agent.api.schemas import TraceOut
+from services.agent.api.trace import build_trace
 from services.agent.gateway.models import PolicyConfig
 from services.agent.llm.groq_client import LlmClient
 from services.agent.session import Session
@@ -86,6 +88,7 @@ class TurnResult:
     ended_reason: EndedReason
     summary: TurnSummary
     evidence: tuple[str, ...] = ()  # code-written lines from this turn's own tool results
+    trace: TraceOut | None = None  # codes and statuses of this turn, built by code
 
 
 def commerce_factory(settings: AgentSettings) -> Callable[[], CommerceClient]:
@@ -210,6 +213,9 @@ class AgentRunner:
             llm_turn=llm_turn,
             gateway_decision=_gateway_decision(state["outcome"]),
             evidence=tuple(build_evidence_lines(state["tool_results"])),
+            tool_results=state["tool_results"],
+            proposal=state["proposal"],
+            outcome=state["outcome"],
         )
 
     def _new_action_service(
@@ -245,6 +251,9 @@ class AgentRunner:
         llm_turn: Any = None,
         gateway_decision: str | None = None,
         evidence: tuple[str, ...] = (),
+        tool_results: Any = (),
+        proposal: Any = None,
+        outcome: Any = None,
     ) -> TurnResult:
         """Write the turn summary (no message text) and build the result.
 
@@ -269,7 +278,9 @@ class AgentRunner:
             gateway_decision=gateway_decision,
         )
         self._recorder.record_turn(summary)
-        return TurnResult(reply, reason, summary, evidence)
+        limit = None if self._policy_config is None else self._policy_config.auto_limit_per_action_paise
+        trace = build_trace(summary, tool_results, proposal, outcome, limit)
+        return TurnResult(reply, reason, summary, evidence, trace)
 
 
 def _gateway_decision(outcome: Any) -> str | None:

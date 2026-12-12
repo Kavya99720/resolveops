@@ -40,4 +40,5 @@ def post_message(session_id: str, body: MessageIn, state: State) -> MessageOut:
         reply=result.reply,
         ended_reason=result.ended_reason.value,
         evidence=list(result.evidence),
+        trace=result.trace if state.settings.trace_enabled else None,
     )

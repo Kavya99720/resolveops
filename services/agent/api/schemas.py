@@ -47,6 +47,47 @@ class MessageIn(_Request):
     text: str = Field(max_length=5000)  # the 1000-char guard gives the friendly reply below this
 
 
+class TraceLookupOut(_Response):
+    """One tool lookup: the raw tool name (the UI shows a friendly label) and its public status."""
+
+    tool: str
+    status: str
+
+
+class TraceProposalOut(_Response):
+    """What the model proposed. The amount is the one the Gateway worked out, never the model's."""
+
+    action_type: str
+    reason: str | None
+    order_id: str | None
+    amount_paise: int | None
+
+
+class TraceGatewayOut(_Response):
+    """What the Gateway decided. Codes and statuses only; the UI maps each code to a sentence."""
+
+    decision: str | None
+    reason_codes: list[str]
+    outcome_kind: str
+    action_status: str | None
+    auto_limit_paise: int | None
+
+
+class TraceOut(_Response):
+    """The decision trail of one turn. Codes, names, numbers and statuses only: no tool output,
+    no model text, no internal error reasons, no request ids."""
+
+    ended_reason: str
+    llm_calls: int
+    tool_steps: int
+    latency_ms: int
+    promise_replaced: bool
+    lookups: list[TraceLookupOut]
+    proposal: TraceProposalOut | None
+    gateway: TraceGatewayOut | None
+    audit_written: bool
+
+
 class MessageOut(_Response):
     """The reply, how the turn ended (answered, clarify, step_cap, llm_cap, llm_down), and the
     evidence lines: short facts about the customer's own orders, written by code (never by the model)."""
@@ -54,6 +95,7 @@ class MessageOut(_Response):
     reply: str
     ended_reason: str
     evidence: list[str]
+    trace: TraceOut | None  # None when AGENT_TRACE_ENABLED is off
 
 
 # ---------- ops ----------

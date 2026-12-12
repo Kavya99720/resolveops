@@ -146,11 +146,11 @@ def test_a_message_runs_a_turn_and_returns_only_reply_and_reason(world) -> None:
         session_id = new_session(client)
         response = client.post(f"/api/sessions/{session_id}/messages", json={"text": "help"})
     assert response.status_code == 200
-    assert response.json() == {
-        "reply": "Which order do you mean?",
-        "ended_reason": "clarify",
-        "evidence": [],
-    }
+    body = response.json()
+    trace = body.pop("trace")
+    assert body == {"reply": "Which order do you mean?", "ended_reason": "clarify", "evidence": []}
+    assert trace["ended_reason"] == "clarify"
+    assert (trace["proposal"], trace["gateway"], trace["audit_written"]) == (None, None, False)
 
 
 def test_an_action_turn_stores_a_request_and_the_reply_ends_with_the_code_sentence(world) -> None:
@@ -168,6 +168,44 @@ def test_an_action_turn_stores_a_request_and_the_reply_ends_with_the_code_senten
     assert response.json()["reply"].endswith(SENT_FOR_APPROVAL_MESSAGE)
     (row,) = rows(world)
     assert (row.customer_id, row.order_id) == (1, ORDER_ID)
+
+
+def _action_turn(world: SimpleNamespace) -> dict[str, Any]:
+    world.model.script = [
+        tool_call("propose_action", PROPOSE_REVIEW),
+        text("draft"),
+        text("I checked your order."),
+    ]
+    for client in make_client(world):
+        session_id = new_session(client)
+        response = client.post(
+            f"/api/sessions/{session_id}/messages", json={"text": "refund DM-10001 please"}
+        )
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_a_decision_turn_returns_the_trace_from_the_real_decision(world) -> None:
+    trace = _action_turn(world)["trace"]
+    (row,) = rows(world)
+    assert trace["proposal"] == {
+        "action_type": "REQUEST_REFUND",
+        "order_id": ORDER_ID,
+        "reason": "OTHER",
+        "amount_paise": row.amount_paise,  # the Gateway's amount (from the stored row), not the model's
+    }
+    assert trace["gateway"]["decision"] == "NEEDS_APPROVAL"
+    assert trace["gateway"]["reason_codes"] == [str(code) for code in row.reason_codes]
+    assert trace["gateway"]["auto_limit_paise"] == world.cfg.auto_limit_per_action_paise
+    assert trace["audit_written"] is True
+    assert "propose_action" not in [lookup["tool"] for lookup in trace["lookups"]]
+
+
+def test_the_trace_is_null_when_the_flag_is_off(world) -> None:
+    world.state.settings = ApiSettings(ops_api_key=OPS_KEY, cors_origin=CORS_ORIGIN, trace_enabled=False)
+    body = _action_turn(world)
+    assert body["trace"] is None
+    assert body["reply"].endswith(SENT_FOR_APPROVAL_MESSAGE)  # the reply itself is unchanged
 
 
 def test_the_customer_comes_only_from_the_stored_session(world) -> None:
@@ -197,7 +235,9 @@ def test_the_input_guard_answers_without_a_model_call(world) -> None:
         long = client.post(f"/api/sessions/{session_id}/messages", json={"text": "a" * 1001})
         huge = client.post(f"/api/sessions/{session_id}/messages", json={"text": "a" * 5001})
     assert blank.json()["reply"] == EMPTY_MESSAGE
-    assert long.json() == {"reply": TOO_LONG_MESSAGE, "ended_reason": "clarify", "evidence": []}
+    long_body = long.json()
+    assert long_body.pop("trace")["ended_reason"] == "clarify"
+    assert long_body == {"reply": TOO_LONG_MESSAGE, "ended_reason": "clarify", "evidence": []}
     assert huge.status_code == 422
     assert world.model.requests == []
 

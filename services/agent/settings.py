@@ -273,10 +273,25 @@ class ApiSettings:
     ops_api_key: str = field(repr=False)
     cors_origin: str = DEFAULT_CORS_ORIGIN
     demo_customer_ids: frozenset[int] = DEFAULT_DEMO_CUSTOMER_IDS
+    trace_enabled: bool = True  # AGENT_TRACE_ENABLED: False makes every reply carry trace=null
+
+
+_FALSE_FLAGS = frozenset({"0", "false", "off", "no"})
+_TRUE_FLAGS = frozenset({"1", "true", "on", "yes"})
+
+
+def parse_trace_flag(raw: str) -> bool:
+    """AGENT_TRACE_ENABLED: empty means on (the default). Raises RuntimeError, without the value, if unclear."""
+    value = raw.strip().lower()
+    if not value or value in _TRUE_FLAGS:
+        return True
+    if value in _FALSE_FLAGS:
+        return False
+    raise RuntimeError("AGENT_TRACE_ENABLED must be one of: 1, true, on, yes, 0, false, off, no.")
 
 
 def load_api_settings() -> ApiSettings:
-    """Read OPS_API_KEY, AGENT_CORS_ORIGIN and DEMO_CUSTOMER_IDS from the environment.
+    """Read OPS_API_KEY, AGENT_CORS_ORIGIN, DEMO_CUSTOMER_IDS and AGENT_TRACE_ENABLED from the environment.
 
     OPS_API_KEY is optional here (no key: ops answers 503). Raises RuntimeError, without
     printing any value, for a bad AGENT_CORS_ORIGIN or DEMO_CUSTOMER_IDS.
@@ -293,7 +308,10 @@ def load_api_settings() -> ApiSettings:
             raise RuntimeError("DEMO_CUSTOMER_IDS must be positive whole numbers, comma separated.")
         ids = frozenset(int(part) for part in parts)
     return ApiSettings(
-        ops_api_key=os.getenv("OPS_API_KEY", ""), cors_origin=origin, demo_customer_ids=ids
+        ops_api_key=os.getenv("OPS_API_KEY", ""),
+        cors_origin=origin,
+        demo_customer_ids=ids,
+        trace_enabled=parse_trace_flag(os.getenv("AGENT_TRACE_ENABLED", "")),
     )
 
 

@@ -64,6 +64,7 @@ class ActionOutcome:
     decision: Decision | None = None
     reason_codes: tuple[ReasonCode, ...] = ()
     action_request_id: int | None = None
+    amount_paise: int | None = None  # the amount the Gateway decided on (from the stored row)
 
 
 def unavailable_outcome() -> ActionOutcome:
@@ -125,4 +126,5 @@ def outcome_for_record(record: ActionRequestRecord) -> ActionOutcome:
         decision=Decision(record.gateway_decision),
         reason_codes=codes,
         action_request_id=record.id,
+        amount_paise=record.amount_paise,
     )

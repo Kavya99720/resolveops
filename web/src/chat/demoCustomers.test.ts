@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest";
 import { DEMO_CUSTOMERS, MAX_MESSAGE_LENGTH, findDemoCustomer, greetingFor } from "./demoCustomers";
 
 // Who owns each seeded order (services/commerce/app/seed.py). DM-99999 is deliberately not here.
+const SEED_ITEM: Record<string, string> = {
+  "DM-10001": "Wireless Earbuds",
+  "DM-10002": "Smartwatch",
+  "DM-10004": "Running Shoes",
+  "DM-10007": "Laptop Backpack",
+  "DM-10009": "Casual Sneakers",
+  "DM-20001": "Paperback Novel Set",
+  "DM-30001": "Yoga Mat Set",
+};
+
 const SEED_OWNER: Record<string, number> = {
   "DM-10001": 1, // UPI, delivered 2 days ago, no OTP, Rs 1,499
   "DM-10002": 1, // same, Rs 8,999 (over the Rs 2,000 auto limit)
@@ -42,6 +52,17 @@ describe("example messages", () => {
         expect(SEED_OWNER[example.orderId], `${example.id} uses ${example.orderId}`).toBe(customer.id);
         expect(example.text).toContain(example.orderId);
       }
+    }
+  });
+
+  it("name the item of the order, as the seed has it", () => {
+    for (const example of DEMO_CUSTOMERS.flatMap((c) => c.examples)) {
+      if (example.orderId === null) {
+        expect(example.itemName).toBeNull();
+        continue;
+      }
+      expect(example.itemName, example.id).toBe(SEED_ITEM[example.orderId]);
+      expect(example.text, example.id).toContain(example.itemName as string);
     }
   });
 

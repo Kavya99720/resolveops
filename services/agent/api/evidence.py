@@ -13,11 +13,35 @@ from typing import Any
 from services.agent.tools.results import ToolResult, ToolStatus
 
 MAX_EVIDENCE_LINES = 8
+MAX_ITEM_NAME_CHARS = 40
+
+
+def item_summary(items: object) -> str | None:
+    """Short text for what was ordered, or None if there is nothing usable.
+
+    One item gives its name ("Steel Kettle", or "Steel Kettle ×2" for a quantity above 1).
+    Several items give the first name plus a count ("Item A + 2 more"). Names are capped.
+    """
+    if not isinstance(items, list):
+        return None
+    names = [str(i["name"]).strip() for i in items if isinstance(i, dict) and i.get("name")]
+    names = [n for n in names if n]
+    if not names:
+        return None
+    first = names[0]
+    if len(first) > MAX_ITEM_NAME_CHARS:
+        first = first[: MAX_ITEM_NAME_CHARS - 1].rstrip() + "…"
+    if len(names) > 1:
+        return f"{first} + {len(names) - 1} more"
+    qty = items[0].get("qty") if isinstance(items[0], dict) else None
+    return f"{first} ×{qty}" if isinstance(qty, int) and qty > 1 else first
 
 
 def _order_line(view: dict[str, Any]) -> str:
+    summary = item_summary(view.get("items"))
     parts = [
         f"Order {view.get('order_id')}",
+        *([summary] if summary else []),
         str(view.get("status")),
         f"paid by {view.get('payment_method')}",
         str(view.get("total")),

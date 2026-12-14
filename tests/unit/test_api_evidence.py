@@ -11,7 +11,12 @@ from typing import Any
 
 from test_read_tools import DATA, build
 
-from services.agent.api.evidence import MAX_EVIDENCE_LINES, build_evidence_lines
+from services.agent.api.evidence import (
+    MAX_EVIDENCE_LINES,
+    MAX_ITEM_NAME_CHARS,
+    build_evidence_lines,
+    item_summary,
+)
 from services.agent.tools.results import ToolCallRecord, ToolResult, ToolStatus
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
@@ -99,13 +104,44 @@ def test_order_refund_and_payment_lines_use_the_rs_format() -> None:
             env.tools.get_refunds("DM-10007"),
         ]
     )
-    assert "Order DM-10007 · CONFIRMED · paid by UPI · Rs 1,299" in lines
+    assert "Order DM-10007 · Steel Kettle · CONFIRMED · paid by UPI · Rs 1,299" in lines
     assert "Payment Rs 1,299 · CAPTURED · order DM-10007" in lines
     processed = [line for line in lines if "PROCESSED" in line]
     assert len(processed) == 1
     assert processed[0].startswith("Refund Rs 500 · PROCESSED · ")
     assert "RRN RRN123456" in processed[0]
     assert any(line.startswith("Refund Rs 300 · INITIATED") for line in lines)
+
+
+def test_order_line_shows_the_item_name_and_only_the_own_orders_items() -> None:
+    env = build(data=_data_with_secrets())
+    lines = build_evidence_lines([env.tools.get_order("DM-10007"), env.tools.get_order(SECRET_ORDER)])
+    assert lines == ["Order DM-10007 · Steel Kettle · CONFIRMED · paid by UPI · Rs 1,299"]
+    assert SECRET_ITEM not in "\n".join(lines)
+
+
+def test_order_line_with_several_items_uses_the_first_plus_a_count() -> None:
+    env = build()
+    lines = build_evidence_lines([env.tools.get_order("DM-10009")])
+    assert len(lines) == 1
+    assert lines[0].startswith("Order DM-10009 · Item A + 2 more · ")
+
+
+def test_item_summary_forms() -> None:
+    assert item_summary([{"name": "Kettle", "qty": 1}]) == "Kettle"
+    assert item_summary([{"name": "Kettle", "qty": 2}]) == "Kettle ×2"
+    assert item_summary([{"name": "A"}, {"name": "B"}]) == "A + 1 more"
+    long = item_summary([{"name": "X" * 100, "qty": 1}])
+    assert long is not None and len(long) == MAX_ITEM_NAME_CHARS and long.endswith("…")
+    assert item_summary([]) is None
+    assert item_summary(None) is None
+    assert item_summary([{"name": "  "}, "junk"]) is None
+
+
+def test_order_line_without_items_still_works() -> None:
+    view = {"order_id": "DM-10007", "status": "CONFIRMED", "payment_method": "UPI", "total": "Rs 1,299"}
+    lines = build_evidence_lines([_fake_result("get_order", view)])
+    assert lines == ["Order DM-10007 · CONFIRMED · paid by UPI · Rs 1,299"]
 
 
 def test_shipment_line_has_courier_status_and_promised_date() -> None:

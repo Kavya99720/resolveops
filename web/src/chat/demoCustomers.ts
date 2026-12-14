@@ -20,6 +20,8 @@ export interface ExampleMessage {
   text: string;
   /** The order it is about, or null for an order that does not exist. */
   orderId: string | null;
+  /** The item name of that order, as in the Commerce seed (null when there is no such order). */
+  itemName: string | null;
 }
 
 export interface DemoCustomer {
@@ -46,41 +48,46 @@ export const DEMO_CUSTOMERS: DemoCustomer[] = [
         // DM-10001: UPI, delivered 2 days ago, no OTP, Rs 1,499 paid. Inside the 7-day window and
         // under the Rs 2,000 limit, no earlier claims: the Gateway should EXECUTE a refund.
         id: "asha-not-received",
-        label: "Delivered, not received",
-        text: "My order DM-10001 shows as delivered, but I never received it.",
+        label: "Earbuds, not received",
+        text: "My Wireless Earbuds order DM-10001 shows as delivered, but I never received it.",
         orderId: "DM-10001",
+        itemName: "Wireless Earbuds",
       },
       {
         // DM-10002: same as DM-10001 but a Rs 8,999 smartwatch: over the Rs 2,000 limit, so the
         // Gateway should answer NEEDS_APPROVAL (OVER_ACTION_LIMIT) and a person reviews it.
         id: "asha-needs-person",
-        label: "High value, needs a person",
-        text: "My smartwatch order DM-10002 shows as delivered, but I never received it.",
+        label: "Smartwatch, needs a person",
+        text: "My Smartwatch order DM-10002 shows as delivered, but I never received it.",
         orderId: "DM-10002",
+        itemName: "Smartwatch",
       },
       {
         // DM-10004: UPI, returned; its refund (Rs 1,799) is INITIATED 3 days ago. That is inside the
         // 3 to 5 business day UPI timeline: the agent should explain the status and not act.
         id: "asha-delayed-refund",
-        label: "Refund not received yet",
-        text: "I returned order DM-10004 and the refund has not reached my UPI account yet.",
+        label: "Shoes, refund not received",
+        text: "I returned my Running Shoes (order DM-10004) and the refund has not reached my UPI account yet.",
         orderId: "DM-10004",
+        itemName: "Running Shoes",
       },
       {
         // DM-10007: two CAPTURED payments of Rs 799 one minute apart: a duplicate charge. The
         // Gateway should EXECUTE a refund of the extra Rs 799 only.
         id: "asha-double-charge",
-        label: "Charged twice",
-        text: "I was charged twice for order DM-10007.",
+        label: "Backpack, charged twice",
+        text: "I was charged twice for my Laptop Backpack, order DM-10007.",
         orderId: "DM-10007",
+        itemName: "Laptop Backpack",
       },
       {
         // DM-10009: cash on delivery, three failed attempts, returned to origin, no payment row.
         // Nothing was paid, so the Gateway should DENY (COD_NOT_PAID).
         id: "asha-cod-returned",
-        label: "Cash on delivery, returned",
-        text: "Order DM-10009 was returned to the seller. Can I get a refund?",
+        label: "Sneakers, cash on delivery, returned",
+        text: "My Casual Sneakers order DM-10009 was returned to the seller. Can I get a refund?",
         orderId: "DM-10009",
+        itemName: "Casual Sneakers",
       },
     ],
   },
@@ -95,16 +102,18 @@ export const DEMO_CUSTOMERS: DemoCustomer[] = [
         // question: the agent looks the order up and answers, with no action.
         id: "ravi-status",
         label: "Where is my order?",
-        text: "Where is my order DM-20001?",
+        text: "Where is my Paperback Novel Set, order DM-20001?",
         orderId: "DM-20001",
+        itemName: "Paperback Novel Set",
       },
       {
         // Same order: delivered 10 days ago is past the 7-day claim window, so a "not received"
         // claim should be DENIED (CLAIM_WINDOW_EXPIRED).
         id: "ravi-late-claim",
         label: "Claim after the time limit",
-        text: "I never received my order DM-20001. Please refund it.",
+        text: "I never received my Paperback Novel Set, order DM-20001. Please refund it.",
         orderId: "DM-20001",
+        itemName: "Paperback Novel Set",
       },
     ],
   },
@@ -118,9 +127,10 @@ export const DEMO_CUSTOMERS: DemoCustomer[] = [
         // DM-30001: UPI, Rs 1,299 captured, three failed deliveries, returned to origin, no refund
         // yet. With the reason "returned to origin" the Gateway should EXECUTE the refund.
         id: "neha-prepaid-rto",
-        label: "Returned to the seller",
-        text: "My order DM-30001 went back to the seller. Can I get my money back?",
+        label: "Yoga mat, returned to the seller",
+        text: "My Yoga Mat Set, order DM-30001, went back to the seller. Can I get my money back?",
         orderId: "DM-30001",
+        itemName: "Yoga Mat Set",
       },
       {
         // DM-99999 is not in the seed: the not-found path (the agent says it cannot find the order).
@@ -128,6 +138,7 @@ export const DEMO_CUSTOMERS: DemoCustomer[] = [
         label: "Order that does not exist",
         text: "Where is my order DM-99999?",
         orderId: null,
+        itemName: null,
       },
     ],
   },

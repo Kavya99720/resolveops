@@ -312,6 +312,56 @@ p {
   color: var(--customer-text);
 }
 
+/* ---- evidence chips: under the agent bubble they belong to ---- */
+.message-agent {
+  align-self: flex-start;
+  max-width: 600px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.message-agent .bubble {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evidence-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.evidence-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evidence-chip {
+  max-width: 100%;
+  padding: 5px 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--chip-bg);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  white-space: normal; /* long lines wrap inside the chip; nothing is cut off */
+  overflow-wrap: anywhere;
+}
+
 .working {
   align-self: flex-start;
   display: flex;
@@ -462,6 +512,16 @@ p {
   .bubble,
   .bubble-customer {
     max-width: 85%;
+  }
+
+  .message-agent {
+    max-width: 85%;
+  }
+
+  /* one chip per line on a phone */
+  .evidence-chips {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 

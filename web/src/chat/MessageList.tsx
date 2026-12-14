@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ChatMessage } from "./chatState";
+import { EvidenceChips, visibleEvidence } from "./EvidenceChips";
 import { WorkingIndicator } from "./WorkingIndicator";
 
 export function MessageBubble({ message }: { message: ChatMessage }) {
@@ -11,6 +12,19 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
       <p>{message.text}</p>
     </div>
   );
+}
+
+/** One message. An agent reply with evidence gets its own chips under the bubble; every other message is just the bubble. */
+export function MessageItem({ message }: { message: ChatMessage }) {
+  if (message.role === "agent" && visibleEvidence(message.evidence).length > 0) {
+    return (
+      <div className="message-agent">
+        <MessageBubble message={message} />
+        <EvidenceChips evidence={message.evidence} />
+      </div>
+    );
+  }
+  return <MessageBubble message={message} />;
 }
 
 export interface MessageListProps {
@@ -34,7 +48,7 @@ export function MessageList({ messages, sending }: MessageListProps) {
       tabIndex={0}
     >
       {messages.map((message) => (
-        <MessageBubble key={message.id} message={message} />
+        <MessageItem key={message.id} message={message} />
       ))}
       {sending ? <WorkingIndicator /> : null}
       <div ref={endRef} />

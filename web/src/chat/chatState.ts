@@ -8,8 +8,9 @@ export interface ChatMessage {
   role: Role;
   /** Shown as plain text only. */
   text: string;
-  /** Kept for the next steps (evidence chips and the trace panel); not shown yet. */
+  /** This reply's own evidence lines, shown as chips under its bubble (EvidenceChips). */
   evidence?: string[];
+  /** Kept for the trace panel (a later step); not shown yet. */
   trace?: Trace | null;
 }
 

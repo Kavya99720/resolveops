@@ -13,6 +13,8 @@ Python 3.13, FastAPI, Pydantic, PostgreSQL + SQLAlchemy + Alembic, LangGraph + L
 - Never read, print or commit .env.
 - No new dependencies without asking me first.
 - Fictional data only.
+- Never add Co-Authored-By, Claude-Session or any other attribution trailer or AI-credit line to commit messages or pull request text.
+- Never commit unless I ask. I commit and run the tests myself.
 
 ## How we work
 - I am learning. Keep tasks small. Show a plan first and wait for my approval.

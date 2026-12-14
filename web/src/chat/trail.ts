@@ -133,7 +133,7 @@ function gatewayView(trace: Trace): GatewayView | null {
   };
 }
 
-const EXECUTED_TEXT: Record<string, string> = {
+export const EXECUTED_TEXT: Record<string, string> = {
   REFUND_PROCESSED: "The refund was processed.",
   REFUND_INITIATED: "The refund was started. It is not completed yet.",
   RESHIPMENT_CREATED: "A replacement shipment was set up.",

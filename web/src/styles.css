@@ -648,6 +648,367 @@ p {
   color: var(--muted);
 }
 
+/* ---- operator screen (Ops tab) ---- */
+.ops-signin {
+  max-width: 460px;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.ops-signin label,
+.ops-queue-controls label,
+.ops-panel label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ops-signin input,
+.ops-panel input,
+.ops-queue-controls select {
+  height: 44px;
+  padding: 0 12px;
+  font-family: var(--font-ui);
+  font-size: 15px;
+  color: var(--text);
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.ops-signin input:disabled,
+.ops-panel input:disabled {
+  opacity: 0.6;
+}
+
+.ops-signin .btn-primary {
+  align-self: flex-start;
+}
+
+.ops {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+}
+
+.ops-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ops-bar-title {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ops-bar .btn-secondary {
+  margin-left: auto;
+}
+
+.ops-layout {
+  display: flex;
+  flex: 1;
+  gap: 20px;
+  min-height: 0;
+}
+
+.ops-queue {
+  width: 320px;
+  flex-shrink: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.ops-queue-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ops-queue-controls select {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  font-size: 14px;
+}
+
+.ops-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  font-family: var(--font-ui);
+  text-align: left;
+  color: var(--text);
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.queue-row:hover {
+  border-color: var(--accent);
+}
+
+.queue-row[aria-current="true"] {
+  border-color: var(--accent);
+  border-left-width: 6px; /* a shape cue, so the selected row is not marked by colour alone */
+}
+
+.queue-row-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.queue-row-meta,
+.queue-row-reason {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.queue-row-status {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.ops-case {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ops-panels {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.ops-mid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ops-panel {
+  min-width: 0;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.ops-panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.ops-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.ops-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.ops-fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  font-size: 14px;
+  border-bottom: 1px dashed var(--line-soft);
+}
+
+.ops-fact dt {
+  color: var(--muted);
+}
+
+.ops-fact dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ops-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.ops-text {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ops-note {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ops-error {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.ops-error-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel-strong);
+  border: 1px solid var(--accent);
+  border-left-width: 6px;
+}
+
+.ops-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ops-audit-row {
+  display: flex;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13px;
+  border-bottom: 1px dashed var(--line-soft);
+}
+
+.ops-audit-time {
+  flex-shrink: 0;
+  width: 110px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ops-audit-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ops-audit-detail {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ops-buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.ops-buttons button {
+  flex: 1;
+}
+
+.ops-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--panel-strong);
+  border: 1px solid var(--accent);
+  border-left-width: 6px;
+}
+
+.ops-result {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.4;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-left-width: 6px;
+}
+
+.ops-result-error {
+  border-color: var(--accent);
+}
+
+@media (max-width: 1200px) {
+  .ops-panels {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .ops {
+    height: auto;
+  }
+
+  .ops-layout {
+    flex-direction: column;
+  }
+
+  .ops-queue {
+    width: auto;
+    overflow-y: visible;
+  }
+
+  .ops-case {
+    overflow-y: visible;
+  }
+
+  .ops-audit-time {
+    width: 90px;
+  }
+}
+
 /* ---- phone: one column; the right-hand panel (later steps) stacks under the chat ---- */
 @media (max-width: 900px) {
   .app-header {

@@ -145,3 +145,98 @@ export function reasonSentence(code: string): string {
     ? REASON_SENTENCES[code as ReasonCode]
     : UNKNOWN_REASON_SENTENCE;
 }
+
+/** Plain words for why a refund or reshipment was requested (mirror of RequestReason in gateway/models.py). */
+const REQUEST_REASON_LABELS: Record<string, string> = {
+  NOT_RECEIVED: "Not received",
+  DUPLICATE_CHARGE: "Duplicate charge",
+  PARTIAL_DELIVERY: "Partial delivery",
+  RETURNED_TO_ORIGIN: "Returned to the seller",
+  OTHER: "Other",
+};
+
+/** The plain words for a request reason. An unknown or missing one gets a neutral word, never the raw value. */
+export function requestReasonLabel(reason: string | null): string {
+  if (reason !== null && Object.prototype.hasOwnProperty.call(REQUEST_REASON_LABELS, reason)) {
+    return REQUEST_REASON_LABELS[reason];
+  }
+  return "Not stated";
+}
+
+/** The printed word for an approval status (PENDING, APPROVED, REJECTED). Never colour only. */
+export function approvalStatusWord(status: string): string {
+  if (status === "PENDING") return "WAITING";
+  if (status === "APPROVED") return "APPROVED";
+  if (status === "REJECTED") return "REJECTED";
+  return "UNKNOWN";
+}
+
+export type EvidenceWordKind = "order" | "payment" | "refund" | "shipment" | "method";
+
+const EVIDENCE_WORDS: Record<EvidenceWordKind, Record<string, string>> = {
+  order: {
+    PLACED: "placed",
+    SHIPPED: "shipped",
+    PARTIALLY_DELIVERED: "partly delivered",
+    DELIVERED: "delivered",
+    CANCELLED: "cancelled",
+    RTO: "returned to the seller",
+  },
+  payment: { AUTHORIZED: "authorised", CAPTURED: "captured", FAILED: "failed", AUTO_REVERSED: "auto-reversed" },
+  refund: { INITIATED: "started", PROCESSED: "processed", FAILED: "failed" },
+  shipment: {
+    CREATED: "created",
+    IN_TRANSIT: "in transit",
+    OUT_FOR_DELIVERY: "out for delivery",
+    DELIVERED: "delivered",
+    RTO: "returned to the seller",
+  },
+  method: { UPI: "UPI", CARD: "card", COD: "cash on delivery" },
+};
+
+/** Plain words for a status or payment method stored in the evidence. An unknown value is never echoed. */
+export function evidenceWord(kind: EvidenceWordKind, value: unknown): string {
+  const words = EVIDENCE_WORDS[kind];
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(words, value)
+    ? words[value]
+    : "not recognised";
+}
+
+const AUDIT_EVENT_LABELS: Record<string, string> = {
+  PROPOSAL_RECEIVED: "Proposal received",
+  PROPOSAL_REFUSED: "Proposal refused",
+  GATEWAY_DECIDED: "Gateway decided",
+  ACTION_DENIED: "Gateway denied the action",
+  APPROVAL_REQUESTED: "Approval requested",
+  APPROVAL_APPROVED: "Approved by a person",
+  APPROVAL_REJECTED: "Denied by a person",
+  APPROVAL_BLOCKED: "Approval blocked by the system rules",
+  APPROVAL_REPEAT_IGNORED: "Repeated decision ignored",
+  EXECUTION_QUEUED: "Execution queued",
+  EXECUTION_SUCCEEDED: "Executed",
+  EXECUTION_FAILED: "Execution failed",
+  EXECUTION_SKIPPED: "Execution skipped",
+  EXECUTION_UNKNOWN: "Execution result unknown",
+  DUPLICATE_RETURNED: "Repeated request, earlier result returned",
+  EVIDENCE_UNAVAILABLE: "Records could not be read",
+};
+
+/** A plain name for an audit event. An unknown event gets a neutral phrase, never the raw name. */
+export function auditEventLabel(event: string): string {
+  return Object.prototype.hasOwnProperty.call(AUDIT_EVENT_LABELS, event)
+    ? AUDIT_EVENT_LABELS[event]
+    : "Another recorded event";
+}
+
+const AUDIT_ACTORS: Record<string, string> = {
+  agent: "Agent",
+  gateway: "Gateway",
+  executor: "Executor",
+  ops: "Operator",
+  system: "System",
+};
+
+/** Who caused an audit event, in plain words. */
+export function auditActorWord(actor: string): string {
+  return Object.prototype.hasOwnProperty.call(AUDIT_ACTORS, actor) ? AUDIT_ACTORS[actor] : "System";
+}

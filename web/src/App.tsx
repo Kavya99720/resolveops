@@ -6,6 +6,9 @@ import type { ApiClient } from "./api/client";
 import { ChatScreen } from "./chat/ChatScreen";
 import { CustomerPicker } from "./chat/CustomerPicker";
 import type { ActiveSession } from "./chat/demoCustomers";
+import type { OpsAuth } from "./api/types";
+import { AUTH_LOST_NOTICE } from "./ops/opsErrors";
+import { OpsScreen } from "./ops/OpsScreen";
 
 type TabId = "customer" | "ops";
 
@@ -24,6 +27,9 @@ export default function App({ client: injected }: AppProps) {
   const client = useMemo(() => injected ?? createApiClient(), [injected]);
   const [tab, setTab] = useState<TabId>("customer");
   const [session, setSession] = useState<ActiveSession | null>(null);
+  // The operator's name and key live here, in memory only, so changing tabs does not sign them out.
+  const [opsAuth, setOpsAuth] = useState<OpsAuth | null>(null);
+  const [opsNotice, setOpsNotice] = useState<string | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({ customer: null, ops: null });
 
   /** Arrow keys, Home and End move between tabs (the WAI-ARIA tabs pattern). */
@@ -89,10 +95,23 @@ export default function App({ client: injected }: AppProps) {
               <CustomerPicker client={client} onPicked={setSession} />
             )
           ) : (
-            <div className="placeholder">
-              <h1>Ops approvals</h1>
-              <p>Review and decide requests that need a person. This screen arrives in a later step.</p>
-            </div>
+            <OpsScreen
+              client={client}
+              auth={opsAuth}
+              notice={opsNotice}
+              onSignedIn={(auth) => {
+                setOpsNotice(null);
+                setOpsAuth(auth);
+              }}
+              onSignOut={() => {
+                setOpsAuth(null);
+                setOpsNotice(null);
+              }}
+              onAuthLost={() => {
+                setOpsAuth(null);
+                setOpsNotice(AUTH_LOST_NOTICE);
+              }}
+            />
           )}
         </section>
       </main>

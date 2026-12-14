@@ -9,6 +9,8 @@ import { ErrorNotice } from "./ErrorNotice";
 import { ExampleButtons } from "./ExampleButtons";
 import { MessageList } from "./MessageList";
 import { sendTurn } from "./sendTurn";
+import { TrailPanel } from "./TrailPanel";
+import { latestTrace } from "./trail";
 
 export interface ChatScreenProps {
   client: Pick<ApiClient, "sendMessage">;
@@ -22,6 +24,7 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
   const inFlight = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const sending = state.phase === "sending";
+  const trail = latestTrace(state.messages);
 
   useEffect(() => {
     if (state.phase === "idle") inputRef.current?.focus(); // back to the input after each reply
@@ -48,7 +51,7 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
   }
 
   return (
-    <div className="chat-layout">
+    <div className={trail.kind === "off" ? "chat-layout chat-layout-full" : "chat-layout"}>
       <div className="chat-col">
         <div className="chat-toolbar">
           <span className="chat-session">Demo session · customer {session.customer.firstName}</span>
@@ -69,6 +72,7 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
         ) : null}
         <Composer disabled={sending} onSend={onSend} inputRef={inputRef} />
       </div>
+      <TrailPanel status={trail} phase={state.phase} customerName={session.customer.firstName} />
     </div>
   );
 }

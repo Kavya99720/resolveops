@@ -487,6 +487,167 @@ p {
   opacity: 0.6;
 }
 
+/* ---- decision trail panel (right column on desktop) ---- */
+.chat-layout-full .chat-col {
+  max-width: none; /* the trail is switched off: the chat uses the full width */
+}
+
+.trail {
+  width: 450px;
+  flex-shrink: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.trail-title {
+  margin: 0;
+  padding: 18px 20px 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.trail-toggle {
+  display: none; /* phone only */
+}
+
+.trail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.trail-strip {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trail-strip-step {
+  flex: 1;
+  padding: 6px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--muted);
+  border-top: 3px solid var(--line-soft);
+}
+
+.trail-strip-step.is-current {
+  font-weight: 800;
+  color: var(--accent);
+  border-top-color: var(--accent);
+}
+
+.trail-caption {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.trail-timeline {
+  margin: 6px 0 0 8px;
+  padding: 0 0 0 28px;
+  list-style: none;
+  border-left: 2px solid var(--line);
+}
+
+.trail-step {
+  position: relative;
+  padding-bottom: 12px;
+}
+
+.trail-node {
+  position: absolute;
+  left: -37px;
+  top: 3px;
+  width: 14px;
+  height: 14px;
+  background: var(--bg);
+  border: 2px solid var(--line);
+  border-radius: 50%;
+}
+
+.trail-step.is-active .trail-node {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.trail-step-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.trail-text {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.trail-rule {
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.trail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.verdict-badge {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 6px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--on-accent);
+  background: var(--accent);
+  border-radius: 0;
+}
+
+.verdict-badge-small {
+  margin-top: 0;
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
+.trail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.trail-money {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.trail-money-label {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
 /* ---- phone: one column; the right-hand panel (later steps) stacks under the chat ---- */
 @media (max-width: 900px) {
   .app-header {
@@ -516,6 +677,44 @@ p {
 
   .message-agent {
     max-width: 85%;
+  }
+
+  /* the trail stacks under the chat and starts collapsed */
+  .trail {
+    width: auto;
+  }
+
+  .trail-title {
+    display: none; /* the toggle button carries the title on a phone */
+  }
+
+  .trail-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 48px;
+    padding: 8px 16px;
+    font-family: var(--font-ui);
+    font-size: 15px;
+    font-weight: 800;
+    text-align: left;
+    color: var(--text);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .trail-toggle-title {
+    flex: 1;
+  }
+
+  .trail-body {
+    overflow-y: visible;
+  }
+
+  .trail:not([data-open="true"]) .trail-body {
+    display: none;
   }
 
   /* one chip per line on a phone */

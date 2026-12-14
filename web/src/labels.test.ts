@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { REASON_CODES, REASON_SENTENCES, reasonSentence, toolLabel, toolTooltip } from "./labels";
+import {
+  REASON_CODES,
+  REASON_SENTENCES,
+  actionLabel,
+  decisionWord,
+  lookupStatusWord,
+  reasonSentence,
+  toolLabel,
+  toolTooltip,
+} from "./labels";
 
 // An independent copy of ReasonCode (services/agent/gateway/models.py). If Python gets a new code,
 // this list AND labels.ts need updating; this test then keeps the two in step.
@@ -72,5 +81,39 @@ describe("reason sentences", () => {
     expect(generic.length).toBeGreaterThan(10);
     expect(reasonSentence("toString")).toBe(generic);
     expect(reasonSentence("")).toBe(generic);
+  });
+});
+
+describe("action labels", () => {
+  it("gives the five actions plain words and never echoes an unknown name", () => {
+    expect(actionLabel("REQUEST_REFUND")).toBe("Refund request");
+    expect(actionLabel("ESCALATE_TO_HUMAN")).toBe("Hand-over to a person");
+    for (const name of ["SOMETHING_NEW", "", "constructor", "toString"]) {
+      expect(actionLabel(name)).toBe("Action");
+    }
+  });
+});
+
+describe("lookup status words", () => {
+  it("says nothing for ok, a plain phrase for known problems, and never the raw status", () => {
+    expect(lookupStatusWord("ok")).toBeNull();
+    expect(lookupStatusWord("order_not_found")).toBe("order not found");
+    expect(lookupStatusWord("service_unavailable")).toBe("service unavailable");
+    expect(lookupStatusWord("brand_new_status")).toBe("did not complete");
+    expect(lookupStatusWord("toString")).toBe("did not complete");
+  });
+});
+
+describe("decision words", () => {
+  it("prints the three verdicts and gives a plain spoken form", () => {
+    expect(decisionWord("EXECUTE")).toEqual({ badge: "EXECUTE", spoken: "execute" });
+    expect(decisionWord("NEEDS_APPROVAL")).toEqual({ badge: "NEEDS_APPROVAL", spoken: "needs approval" });
+    expect(decisionWord("DENY")).toEqual({ badge: "DENY", spoken: "deny" });
+  });
+
+  it("uses a neutral word for no decision or an unknown value", () => {
+    expect(decisionWord(null).badge).toBe("NO DECISION");
+    expect(decisionWord("MAYBE").badge).toBe("UNKNOWN");
+    expect(decisionWord("toString").badge).toBe("UNKNOWN");
   });
 });

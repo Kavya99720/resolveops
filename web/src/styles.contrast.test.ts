@@ -34,6 +34,7 @@ describe("contrast (WCAG AA)", () => {
     ["customer-text", "customer-bg"],
     ["on-accent", "accent"],
     ["ok", "panel-solid"],
+    ["accent", "panel-solid"], // the current step in the decision trail strip
   ])("text %s on %s is at least 4.5:1", (foreground, background) => {
     expect(ratio(foreground, background)).toBeGreaterThanOrEqual(4.5);
   });

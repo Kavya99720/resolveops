@@ -21,6 +21,61 @@ export function toolTooltip(tool: string): string {
   return tool;
 }
 
+/** Plain words for the five actions the agent may propose (mirror of ActionType in gateway/models.py). */
+export const ACTION_LABELS: Record<string, string> = {
+  REQUEST_REFUND: "Refund request",
+  RETRY_FAILED_REFUND: "Refund retry",
+  REQUEST_RESHIPMENT: "Replacement shipment request",
+  CREATE_COURIER_TICKET: "Courier ticket",
+  ESCALATE_TO_HUMAN: "Hand-over to a person",
+};
+
+const UNKNOWN_ACTION_LABEL = "Action";
+
+/** The plain words for an action type. An unknown type gets a neutral word, never the raw name. */
+export function actionLabel(actionType: string): string {
+  return Object.prototype.hasOwnProperty.call(ACTION_LABELS, actionType)
+    ? ACTION_LABELS[actionType]
+    : UNKNOWN_ACTION_LABEL;
+}
+
+/** Plain words for a lookup that did not end "ok" (mirror of ToolStatus in tools/results.py). */
+const LOOKUP_STATUS_WORDS: Record<string, string> = {
+  order_not_found: "order not found",
+  service_unavailable: "service unavailable",
+  invalid_input: "could not be read",
+  policy_search_unavailable: "unavailable",
+};
+
+/** null for a lookup that worked, otherwise a short plain phrase. An unknown status is never echoed. */
+export function lookupStatusWord(status: string): string | null {
+  if (status === "ok") return null;
+  return Object.prototype.hasOwnProperty.call(LOOKUP_STATUS_WORDS, status)
+    ? LOOKUP_STATUS_WORDS[status]
+    : "did not complete";
+}
+
+export interface DecisionWord {
+  /** The word printed in the badge. */
+  badge: string;
+  /** The same verdict in plain words, for a screen reader. */
+  spoken: string;
+}
+
+const DECISION_WORDS: Record<string, DecisionWord> = {
+  EXECUTE: { badge: "EXECUTE", spoken: "execute" },
+  NEEDS_APPROVAL: { badge: "NEEDS_APPROVAL", spoken: "needs approval" },
+  DENY: { badge: "DENY", spoken: "deny" },
+};
+
+/** The verdict word for a Gateway decision (null or unknown gives a neutral word, not the raw value). */
+export function decisionWord(decision: string | null): DecisionWord {
+  if (decision !== null && Object.prototype.hasOwnProperty.call(DECISION_WORDS, decision)) {
+    return DECISION_WORDS[decision];
+  }
+  return decision === null ? { badge: "NO DECISION", spoken: "no decision" } : { badge: "UNKNOWN", spoken: "unknown" };
+}
+
 /**
  * The Gateway reason codes (mirror of ReasonCode in services/agent/gateway/models.py).
  * If a code is added there, add it here too: the Record type below then forces a sentence.

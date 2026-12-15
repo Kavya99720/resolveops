@@ -98,6 +98,21 @@ class MessageOut(_Response):
     trace: TraceOut | None  # None when AGENT_TRACE_ENABLED is off
 
 
+class OrderRowOut(_Response):
+    """One of the session customer's orders, for the "your recent orders" list.
+
+    summary and item_name are None when the order's detail could not be read; the row stays.
+    No payment, shipment, refund or contact data is here, and no model text.
+    """
+
+    order_id: str
+    status: str
+    placed_on: str
+    total: str
+    summary: str | None  # what was ordered, for display ("Steel Kettle", "Item A + 2 more")
+    item_name: str | None  # the first item's name, used by the UI to fill the message box
+
+
 # ---------- ops ----------
 
 

@@ -1,19 +1,22 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
+import type { OrderRow } from "../api/types";
 import { chatReducer, initialChatState } from "./chatState";
 import type { ChatAction } from "./chatState";
 import { Composer } from "./Composer";
+import type { Draft } from "./Composer";
 import { greetingFor } from "./demoCustomers";
 import type { ActiveSession } from "./demoCustomers";
 import { ErrorNotice } from "./ErrorNotice";
 import { ExampleButtons } from "./ExampleButtons";
 import { MessageList } from "./MessageList";
+import { OrderPicker } from "./OrderPicker";
 import { sendTurn } from "./sendTurn";
 import { TrailPanel } from "./TrailPanel";
 import { latestTrace } from "./trail";
 
 export interface ChatScreenProps {
-  client: Pick<ApiClient, "sendMessage">;
+  client: Pick<ApiClient, "sendMessage" | "listOrders">;
   session: ActiveSession;
   onChangeCustomer: () => void;
 }
@@ -25,6 +28,22 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
   const inputRef = useRef<HTMLInputElement | null>(null);
   const sending = state.phase === "sending";
   const trail = latestTrace(state.messages);
+  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+
+  useEffect(() => {
+    // The order list is a convenience: if it cannot load, the chat works without it.
+    let cancelled = false;
+    client
+      .listOrders(session.sessionId)
+      .then((rows) => {
+        if (!cancelled) setOrders(rows);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [client, session.sessionId]);
 
   useEffect(() => {
     if (state.phase === "idle") inputRef.current?.focus(); // back to the input after each reply
@@ -70,7 +89,12 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
         {session.customer.examples.length > 0 ? (
           <ExampleButtons examples={session.customer.examples} disabled={sending} onPick={onSend} />
         ) : null}
-        <Composer disabled={sending} onSend={onSend} inputRef={inputRef} />
+        <OrderPicker
+          orders={orders}
+          disabled={sending}
+          onPick={(text) => setDraft((old) => ({ id: (old?.id ?? 0) + 1, text }))}
+        />
+        <Composer disabled={sending} onSend={onSend} inputRef={inputRef} draft={draft} />
       </div>
       <TrailPanel status={trail} phase={state.phase} customerName={session.customer.firstName} />
     </div>

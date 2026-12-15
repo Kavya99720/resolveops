@@ -7,6 +7,7 @@ import type {
   DecisionResult,
   MessageReply,
   OpsAuth,
+  OrderRow,
   Session,
 } from "./types";
 
@@ -24,6 +25,7 @@ export interface ClientOptions {
 export interface ApiClient {
   createSession(customerId: number): Promise<Session>;
   sendMessage(sessionId: string, text: string): Promise<MessageReply>;
+  listOrders(sessionId: string): Promise<OrderRow[]>;
   listApprovals(auth: OpsAuth, status?: ApprovalStatusFilter, limit?: number): Promise<ApprovalSummary[]>;
   getApproval(auth: OpsAuth, approvalId: number): Promise<ApprovalDetail>;
   approve(auth: OpsAuth, approvalId: number, note?: string): Promise<DecisionResult>;
@@ -97,6 +99,11 @@ export function createApiClient(options: ClientOptions = {}): ApiClient {
       request<MessageReply>("POST", `/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
         body: { text },
         timeoutMs: messageTimeout,
+      }),
+
+    listOrders: (sessionId) =>
+      request<OrderRow[]>("GET", `/api/sessions/${encodeURIComponent(sessionId)}/orders`, {
+        timeoutMs: defaultTimeout,
       }),
 
     listApprovals: (auth, status = "pending", limit = 50) => {

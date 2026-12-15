@@ -47,6 +47,19 @@ export interface MessageReply {
   trace: Trace | null;
 }
 
+/** One of the customer's own orders (GET /api/sessions/{id}/orders). Code-written, no model text. */
+export interface OrderRow {
+  order_id: string;
+  status: string;
+  placed_on: string;
+  /** Rupee text, for example "Rs 1,299". */
+  total: string;
+  /** What was ordered, or null when the order's detail could not be read. */
+  summary: string | null;
+  /** The first item's name, or null when the detail could not be read. */
+  item_name: string | null;
+}
+
 export type ApprovalStatusFilter = "pending" | "approved" | "rejected" | "all";
 
 export interface ApprovalSummary {

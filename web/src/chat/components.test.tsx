@@ -15,6 +15,7 @@ const fakeClient = {
   sendMessage: async () => {
     throw new Error("not used");
   },
+  listOrders: async () => [],
   createSession: async () => {
     throw new Error("not used");
   },

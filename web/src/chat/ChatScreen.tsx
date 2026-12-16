@@ -4,7 +4,6 @@ import type { OrderRow } from "../api/types";
 import { chatReducer, initialChatState } from "./chatState";
 import type { ChatAction } from "./chatState";
 import { Composer } from "./Composer";
-import type { Draft } from "./Composer";
 import { greetingFor } from "./demoCustomers";
 import type { ActiveSession } from "./demoCustomers";
 import { ErrorNotice } from "./ErrorNotice";
@@ -29,7 +28,16 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
   const sending = state.phase === "sending";
   const trail = latestTrace(state.messages);
   const [orders, setOrders] = useState<OrderRow[]>([]);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [text, setText] = useState(""); // the message box: owned here so an order can fill it
+  const [fillCount, setFillCount] = useState(0); // bumps on every order pick
+
+  useEffect(() => {
+    // The pick set the text and the count in one batch, so the input already shows the new text.
+    const input = inputRef.current;
+    if (fillCount === 0 || !input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [fillCount]);
 
   useEffect(() => {
     // The order list is a convenience: if it cannot load, the chat works without it.
@@ -63,6 +71,16 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
     run(text.trim());
   }
 
+  function onComposerSend(message: string) {
+    setText("");
+    onSend(message);
+  }
+
+  function onPickOrder(fill: string) {
+    setText(fill);
+    setFillCount((count) => count + 1);
+  }
+
   function onRetry() {
     if (inFlight.current || state.pendingText === null) return;
     dispatch({ type: "retry" });
@@ -89,12 +107,14 @@ export function ChatScreen({ client, session, onChangeCustomer }: ChatScreenProp
         {session.customer.examples.length > 0 ? (
           <ExampleButtons examples={session.customer.examples} disabled={sending} onPick={onSend} />
         ) : null}
-        <OrderPicker
-          orders={orders}
+        <OrderPicker orders={orders} disabled={sending} onPick={onPickOrder} />
+        <Composer
           disabled={sending}
-          onPick={(text) => setDraft((old) => ({ id: (old?.id ?? 0) + 1, text }))}
+          value={text}
+          onChange={setText}
+          onSend={onComposerSend}
+          inputRef={inputRef}
         />
-        <Composer disabled={sending} onSend={onSend} inputRef={inputRef} draft={draft} />
       </div>
       <TrailPanel status={trail} phase={state.phase} customerName={session.customer.firstName} />
     </div>

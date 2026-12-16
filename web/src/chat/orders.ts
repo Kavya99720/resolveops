@@ -1,4 +1,5 @@
 import type { OrderRow } from "../api/types";
+import { orderStatusLabel } from "../labels";
 
 /**
  * The text put in the message box when the visitor picks an order. The visitor finishes the
@@ -12,6 +13,12 @@ export function fillTextFor(order: OrderRow): string {
 
 /** The one-line label of an order button: id, what was ordered (if known), status, date, total. */
 export function orderLabel(order: OrderRow): string {
-  const parts = [order.order_id, ...(order.summary ? [order.summary] : []), order.status, order.placed_on, order.total];
+  const parts = [
+    order.order_id,
+    ...(order.summary ? [order.summary] : []),
+    orderStatusLabel(order.status),
+    order.placed_on,
+    order.total,
+  ];
   return parts.join(" · ");
 }

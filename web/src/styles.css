@@ -460,6 +460,31 @@ p {
   cursor: not-allowed;
 }
 
+.orders {
+  flex-shrink: 0;
+}
+
+.orders-summary {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.orders-item {
+  text-align: left;
+}
+
 .composer {
   display: flex;
   gap: 10px;

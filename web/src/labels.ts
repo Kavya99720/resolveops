@@ -194,6 +194,23 @@ const EVIDENCE_WORDS: Record<EvidenceWordKind, Record<string, string>> = {
   method: { UPI: "UPI", CARD: "card", COD: "cash on delivery" },
 };
 
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  PLACED: "Placed",
+  CONFIRMED: "Confirmed",
+  SHIPPED: "Shipped",
+  PARTIALLY_DELIVERED: "Partly delivered",
+  DELIVERED: "Delivered",
+  CANCELLED: "Cancelled",
+  RTO: "Returned to seller",
+};
+
+/** A friendly status for the order list. An unknown status is never echoed raw. */
+export function orderStatusLabel(status: string): string {
+  return Object.prototype.hasOwnProperty.call(ORDER_STATUS_LABELS, status)
+    ? ORDER_STATUS_LABELS[status]
+    : "Status not recognised";
+}
+
 /** Plain words for a status or payment method stored in the evidence. An unknown value is never echoed. */
 export function evidenceWord(kind: EvidenceWordKind, value: unknown): string {
   const words = EVIDENCE_WORDS[kind];

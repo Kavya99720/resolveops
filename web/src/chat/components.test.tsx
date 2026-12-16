@@ -59,7 +59,7 @@ describe("message list", () => {
 
 describe("composer", () => {
   it("has a real label for the input and a Send button", () => {
-    const html = renderToString(<Composer disabled={false} onSend={noop} />);
+    const html = renderToString(<Composer disabled={false} value="" onChange={noop} onSend={noop} />);
     expect(html).toContain('for="chat-input"');
     expect(html).toContain("Message to support");
     expect(html).toMatch(/maxlength="1000"/i);
@@ -67,7 +67,7 @@ describe("composer", () => {
   });
 
   it("disables the input and the button while a turn runs", () => {
-    const html = renderToString(<Composer disabled onSend={noop} />);
+    const html = renderToString(<Composer disabled value="" onChange={noop} onSend={noop} />);
     expect(html).toMatch(/<input[^>]*disabled/);
     expect(html).toMatch(/<button[^>]*disabled/);
     expect(html).toContain('aria-busy="true"');

@@ -1,5 +1,5 @@
 /*
- * ReturnPilot "Blueprint" design (docs/design/DESIGN_SPEC.md). Plain CSS, one file.
+ * ResolveOps "Blueprint" design (docs/design/DESIGN_SPEC.md). Plain CSS, one file.
  * All colours are the variables below; components use nothing else.
  * Contrast (checked by styles.contrast.test.ts): text, muted text and button text are at least
  * 4.5:1 on their backgrounds; the yellow focus ring and the blue lines are at least 3:1.

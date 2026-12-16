@@ -52,7 +52,7 @@ export default function App({ client: injected }: AppProps) {
       <header className="app-header">
         <div className="brand">
           <span className="brand-name">DemoMart Support</span>
-          <span className="brand-sub">resolved by ReturnPilot</span>
+          <span className="brand-sub">resolved by ResolveOps</span>
         </div>
         <div className="tabs" role="tablist" aria-label="Screens" onKeyDown={onKeyDown}>
           {TABS.map((t) => (

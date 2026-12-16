@@ -12,5 +12,8 @@ chroma_data/
 *.log
 .claude/settings.local.json
 
+# temporary dependency list (never commit)
+freeze.tmp.txt
+
 # eval run results (JSONL, local only)
 evals/results/

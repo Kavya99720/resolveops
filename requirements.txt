@@ -1,0 +1,27 @@
+# Direct dependencies only, pinned to the versions used in development (Python 3.13.2).
+# Everything else (aiohttp, numpy, onnxruntime, ...) is installed automatically by these.
+# Test tools (pytest) are not needed to run the app and are not listed here.
+
+# Web servers and API
+fastapi==0.165.0
+uvicorn==0.54.0
+pydantic==2.14.4
+httpx==0.28.1
+python-dotenv==1.2.4
+PyYAML==6.0.3
+
+# Database
+SQLAlchemy==2.1.9
+alembic==1.20.1
+psycopg==3.3.9
+psycopg-binary==3.3.9
+
+# Agent (LangGraph + LangChain) and the Groq client
+langgraph==1.2.24
+langchain-core==1.8.4
+langchain-groq==1.2.1
+
+# Policy retrieval (vector search + keyword search)
+chromadb==1.5.9
+fastembed==0.9.1
+rank-bm25==0.2.2

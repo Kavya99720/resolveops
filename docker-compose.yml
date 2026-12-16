@@ -1,15 +1,28 @@
+# ResolveOps, run locally:  copy .env.example to .env, fill in the keys, then  docker compose up --build
+# Ports: web 5173, Agent API 8002, Commerce 8003, Postgres 5433 (host side).
+
+x-python-env: &python-env
+  # These override anything in .env, so the containers always use the compose network.
+  DATABASE_URL: postgresql+psycopg://returnpilot:returnpilot@postgres:5432/returnpilot
+  COMMERCE_BASE_URL: http://commerce:8003
+  COMMERCE_API_KEY: ${COMMERCE_API_KEY:?Set COMMERCE_API_KEY in .env (see .env.example)}
+  # Fixed demo clock (2026-11-20 12:00 UTC): the seed dates only make sense with it.
+  USE_REAL_CLOCK: "0"
+  ALLOW_ADMIN_RESET: "0"
+
 services:
   postgres:
     # Pinned major version (not "latest") so upgrades are deliberate.
     image: postgres:18
     restart: unless-stopped
     environment:
-      # Local dev only. Matches DATABASE_URL in .env.example.
+      # Local demo only. Fictional data. Not reachable from outside your computer's compose network
+      # except through the host port below.
       POSTGRES_USER: returnpilot
       POSTGRES_PASSWORD: returnpilot
       POSTGRES_DB: returnpilot
     ports:
-      # Host port 5433: a local Windows Postgres already uses 5432.
+      # Host port 5433: a local Postgres often already uses 5432.
       - "5433:5432"
     volumes:
       # Named volume: data survives restarts. (Postgres 18+ uses this path.)
@@ -22,5 +35,66 @@ services:
       timeout: 3s
       retries: 10
 
+  init:
+    # Runs once per "up": migrate, then seed only if Commerce is empty. Safe to run again.
+    build: .
+    command: ["python", "-m", "scripts.docker_init"]
+    environment: *python-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  commerce:
+    build: .
+    command: ["uvicorn", "services.commerce.app.main:app", "--host", "0.0.0.0", "--port", "8003"]
+    environment: *python-env
+    ports:
+      - "8003:8003"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8003/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  agent:
+    build: .
+    command: ["uvicorn", "services.agent.api.app:app", "--host", "0.0.0.0", "--port", "8002"]
+    # .env supplies the LLM keys and OPS_API_KEY. The values in "environment" below win over it.
+    env_file: .env
+    environment: *python-env
+    ports:
+      - "8002:8002"
+    volumes:
+      # The embedding model is downloaded on the first start only, then reused from here.
+      - modelcache:/cache
+    depends_on:
+      commerce:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8002/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 120s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      args:
+        # The address your BROWSER uses to reach the Agent API (not a secret).
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8002}
+    ports:
+      - "5173:80"
+    depends_on:
+      - agent
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  modelcache:

@@ -1,0 +1,23 @@
+# Secrets: never send these to the image build.
+.env
+.env.*
+!.env.example
+freeze.tmp.txt
+
+# Not needed in the image
+.git
+.gitignore
+.venv
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+node_modules
+web
+frontend
+docs
+tests
+evals/results
+scratch
+.claude
+*.log

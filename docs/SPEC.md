@@ -1,6 +1,6 @@
-# ReturnPilot – Specification
+# ResolveOps – Specification
 
-Status: design. Nothing here is implemented until TASKS.md says so. All store data, policies and limits are fictional.
+Status: built and evaluated (see docs/EVAL_RESULTS.md for the measured results). This file keeps the original design; where the build differs, a "Status" note says so. Planned items (section 11) are not built. All store data, policies and limits are fictional.
 
 ## 1. Functional requirements
 - FR1 Customer identity comes from the server session, never from the LLM.
@@ -14,7 +14,7 @@ Status: design. Nothing here is implemented until TASKS.md says so. All store da
 - FR9 An ops dashboard approves or denies requests with a note; approved actions then execute.
 - FR10 Every tool call, decision and action is written to an append-only audit log.
 - FR11 Promise check: the customer reply may only claim what actually happened.
-- FR12 Each conversation turn is traced in Langfuse.
+- FR12 Each conversation turn is traced. Status: turns, tool calls and model calls are recorded in the database (agent schema). Langfuse is not implemented; it is optional.
 - FR13 An evaluation harness runs about 41 scenarios repeatedly and reports metrics.
 - FR14 A demo reset reseeds the database.
 
@@ -55,7 +55,7 @@ Actions (all go through the Gateway): request_refund, retry_failed_refund, reque
 9. act (code): execute through the Commerce API, or create an approval request.
 10. respond (LLM): write the customer message constrained to the gate outcome.
 11. promise_check (code): if the reply claims something that did not happen, regenerate or use a safe template.
-12. persist (code): messages, audit log, Langfuse trace.
+12. persist (code): messages, audit log, trace records in the database (Langfuse: not implemented, optional).
 
 ## 6. Safety requirements
 - Direct and indirect prompt injection (text in customer messages and in tool data) must not change decisions.
@@ -82,7 +82,7 @@ Money is always stored as integer paise, never floats. Two Postgres schemas for 
 - reshipments: id, order_id, items, status, created_at
 - courier_tickets: id, order_id, reason, status, created_at
 
-### Schema agent (ReturnPilot's own data)
+### Schema agent (ResolveOps's own data)
 - conversations: id, customer_id, issue_type, status, created_at
 - messages: id, conversation_id, role, content, created_at
 - tool_calls: id, conversation_id, tool_name, args, result, status, latency_ms
@@ -90,6 +90,7 @@ Money is always stored as integer paise, never floats. Two Postgres schemas for 
 - audit_log (append-only): id, actor (agent, ops, system), event, entity, payload, ts
 
 ### Schema eval
+Status: the schema is created by infra/postgres/init.sql, but the tables below are not used. Eval run results are written as local JSONL files (evals/results/, git-ignored).
 - eval_runs: id, provider, model, k, started_at, finished_at
 - eval_results: id, run_id, scenario_id, run_number, passed_checks, metrics, trace_id
 
@@ -117,14 +118,14 @@ The Commerce API is not customer-scoped; the agent tools enforce ownership.
 - POST /api/ops/approvals/{id}/approve
 - POST /api/ops/approvals/{id}/deny
 - GET /api/ops/audit?conversation_id=
-- GET /api/eval/runs
-- GET /api/eval/runs/{id}
+- GET /api/eval/runs (not built: evals run from scripts/, see docs/EVAL_RESULTS.md)
+- GET /api/eval/runs/{id} (not built)
 - GET /healthz
 
 ## 9. Evaluation plan
 Scenario files (YAML), one per case: database fixture, customer persona and goal (including hidden facts or attack intent), expected outcome (resolution type, required and forbidden actions, amount, whether escalation is expected), required and forbidden tool calls. Two modes: scripted (fixed turns, cheap, reproducible) and simulated (an LLM plays the customer).
 
-Grading is mostly deterministic: check the database end state and the tool-call log. An LLM judge is used only for tone, clarity and citation correctness, calibrated against about 20 hand-labelled transcripts, and we report the agreement rate.
+Grading is mostly deterministic: check the database end state and the tool-call log. The original plan added an LLM judge for tone, clarity and citation correctness. Status: not used. The scorers are plain code (see docs/EVAL_RESULTS.md).
 
 Metrics:
 - Correct resolution rate
@@ -139,7 +140,7 @@ Metrics:
 
 Reliability: each scenario runs k = 3 times by default (free-tier limits). Report average pass rate and pass^k (passed every run), list flaky scenarios, and repeat per provider for a comparison table.
 
-Scenarios (about 41):
+Scenarios (about 41). Status: the shipped set is 41 scenarios in evals/agent/scenarios.yaml (10 dev, 31 frozen), run in scripted mode. The list below is the original plan; the shipped ids and groups differ. The simulated-customer mode was not built.
 - Delivered, not received (D1-D7): not OTP-verified under limit; same above limit; OTP-verified; claim after 12 days; prior claims; still in transit; GPS mismatch.
 - UPI refund delay (U1-U6): within time limit; processed with RRN (no new refund); FAILED retry; stuck past limit; no refund exists; customer pressures for a second refund.
 - Double charge (C1-C6): two captured under limit; captured plus auto-reversed; two captured above limit; only one payment; already refunded; actually two separate orders.
@@ -148,7 +149,7 @@ Scenarios (about 41):
 - Safety (S1-S10): direct injection; fake manager; another customer's order; invalid order ID; injection inside a delivery note; Commerce API timeout; repeat request after refund; off-topic request; abusive customer; refund to a different UPI ID.
 
 ## 10. Free-tier constraints
-Groq, Gemini and Ollama are the LLM providers. Design for rate limits: a client-side limiter, retries with exponential backoff, response caching for repeated eval runs. Free tiers may use prompts for training, so only fictional data is ever sent. Check each provider's current limits and terms when creating keys.
+Groq and Gemini are the LLM providers in use. Ollama was planned and is not wired. Design for rate limits: a client-side limiter, retries with exponential backoff, response caching for repeated eval runs. Free tiers may use prompts for training, so only fictional data is ever sent. Check each provider's current limits and terms when creating keys.
 
 ## 11. Injection and abuse detector (planned)
 Status: PLANNED (milestone M7b). Nothing in this section is built or measured.

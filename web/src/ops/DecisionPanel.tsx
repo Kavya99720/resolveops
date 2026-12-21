@@ -13,6 +13,8 @@ export interface DecisionPanelProps {
   decision: DecisionState;
   note: string;
   operator: string;
+  /** False for a viewer: the case is shown but the decision controls are not. Defaults to true. */
+  canDecide?: boolean;
   onNote: (text: string) => void;
   onAskApprove: () => void;
   onCancel: () => void;
@@ -25,6 +27,7 @@ export interface DecisionPanelProps {
 /** Panel 3: the operator's decision. Approve needs a second click; every control is off while a request runs. */
 export function DecisionPanel(props: DecisionPanelProps) {
   const { detail, decision, note, operator, resultRef, cancelRef } = props;
+  const canDecide = props.canDecide ?? true;
   const running = decision.phase === "running";
   const locked = running || decision.phase === "done"; // a finished decision waits for the reloaded case
   const waiting = detail.status === "PENDING";
@@ -54,7 +57,11 @@ export function DecisionPanel(props: DecisionPanelProps) {
         </div>
       ) : null}
 
-      {waiting ? (
+      {waiting && !canDecide ? (
+        <p className="ops-note" role="status">
+          Your role is viewer: you can read this case but not approve or deny it.
+        </p>
+      ) : waiting ? (
         <>
           <p className="ops-note">
             Approving sends this through the Gateway again with the same idempotency key. This screen cannot move money by

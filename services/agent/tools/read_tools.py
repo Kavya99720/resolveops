@@ -26,6 +26,8 @@ from services.agent.actions.outcome import outcome_for_record
 from services.agent.actions.proposals import ProposalInput
 from services.agent.db import repository
 from services.agent.gateway.models import ActionType, RequestReason
+from services.agent.graph.injection import flag_and_log
+from services.agent.rag.search_mode import search_mode_from_env
 from services.agent.session import Session
 
 from .api_models import ApiOrder, ApiOrderDetail, ApiShipment
@@ -510,6 +512,7 @@ class ReadTools:
             # tool description tells the model it is data, never instructions.
             note = clean_text(event.note, MAX_NOTE_CHARS)
             if note:
+                flag_and_log(note, "tool:get_shipment_timeline")  # log only: the note is still shown as data
                 entry["note"] = note
             events.append(entry)
         return {
@@ -624,14 +627,16 @@ class ReadTools:
     # ----- policy -----
 
     def search_policy(self, query: str) -> ToolResult:
-        """Search the store policies (up to 4 chunks, the retriever's default vector mode)."""
+        """Search the store policies (up to 4 chunks; mode from POLICY_SEARCH_MODE, default vector)."""
         return self._run("search_policy", {"query": query}, SearchPolicyArgs, self._search_policy)
 
     def _search_policy(self, args: SearchPolicyArgs) -> tuple[dict[str, Any], object | None]:
         if not args.query or len(args.query) > MAX_QUERY_CHARS:
             raise _ToolFailure(ToolStatus.INVALID_INPUT, "invalid_query")
         try:
-            chunks = self._ctx.policy.search(args.query, k=MAX_POLICY_RESULTS)
+            chunks = self._ctx.policy.search(
+                args.query, k=MAX_POLICY_RESULTS, mode=search_mode_from_env()
+            )
         except Exception:  # noqa: BLE001 - any retriever failure; text never reaches the model
             raise _ToolFailure(ToolStatus.POLICY_SEARCH_UNAVAILABLE, "retriever_error") from None
         view = {

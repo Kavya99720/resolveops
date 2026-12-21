@@ -28,7 +28,7 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
 }
 
 const BASE = "http://api.test";
-const AUTH: OpsAuth = { key: "secret-ops-key-123", user: "ops-user-1" };
+const AUTH: OpsAuth = { token: "secret-ops-token-123", user: "ops-user-1", role: "approver", expiresAt: "2026-12-20T20:00:00Z" };
 const REPLY = { reply: "Hello", ended_reason: "answered", evidence: [], trace: null };
 
 const headersOf = (call: Call) => (call.init.headers ?? {}) as Record<string, string>;
@@ -95,8 +95,8 @@ describe("URLs, methods and bodies", () => {
   });
 });
 
-describe("the ops key", () => {
-  it("is sent only as headers on ops calls, never in a URL, and never on chat calls", async () => {
+describe("the ops token", () => {
+  it("is sent only as a Bearer header on ops calls, never in a URL, and never on chat calls", async () => {
     const { fn, calls } = fakeFetch(() => json([]));
     const client = createApiClient({ baseUrl: BASE, fetchFn: fn });
     await client.listApprovals(AUTH);
@@ -104,17 +104,44 @@ describe("the ops key", () => {
     await client.approve(AUTH, 1, "ok");
     await client.deny(AUTH, 1);
     for (const call of calls) {
-      expect(headersOf(call)["X-Ops-Key"]).toBe(AUTH.key);
-      expect(headersOf(call)["X-Ops-User"]).toBe(AUTH.user);
-      expect(call.url).not.toContain(AUTH.key);
+      expect(headersOf(call)["Authorization"]).toBe(`Bearer ${AUTH.token}`);
+      expect(headersOf(call)["X-Ops-Key"]).toBeUndefined();
+      expect(call.url).not.toContain(AUTH.token);
       expect(call.url).not.toContain(AUTH.user);
     }
     await client.createSession(1);
     await client.sendMessage("s1", "hi");
     for (const call of calls.slice(4)) {
-      expect(headersOf(call)["X-Ops-Key"]).toBeUndefined();
-      expect(headersOf(call)["X-Ops-User"]).toBeUndefined();
+      expect(headersOf(call)["Authorization"]).toBeUndefined();
     }
+  });
+
+  it("logs in with a JSON body, maps the reply, and sends no Authorization header", async () => {
+    const { fn, calls } = fakeFetch(() =>
+      json({ token: "tok-1", username: "priya", role: "viewer", expires_at: "2026-12-20T20:00:00Z" }),
+    );
+    const client = createApiClient({ baseUrl: BASE, fetchFn: fn });
+    const auth = await client.login("priya", "a-long-passphrase");
+    expect(auth).toEqual({ token: "tok-1", user: "priya", role: "viewer", expiresAt: "2026-12-20T20:00:00Z" });
+    expect(calls[0].url).toBe(`${BASE}/api/ops/auth/login`);
+    expect(bodyOf(calls[0])).toEqual({ username: "priya", password: "a-long-passphrase" });
+    expect(headersOf(calls[0])["Authorization"]).toBeUndefined();
+    expect(calls[0].url).not.toContain("a-long-passphrase");
+  });
+
+  it("logs out with the Bearer token and accepts the empty 204 answer", async () => {
+    const { fn, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+    const client = createApiClient({ baseUrl: BASE, fetchFn: fn });
+    await expect(client.logout(AUTH)).resolves.toBeUndefined();
+    expect(calls[0].url).toBe(`${BASE}/api/ops/auth/logout`);
+    expect(headersOf(calls[0])["Authorization"]).toBe(`Bearer ${AUTH.token}`);
+  });
+
+  it("does not send an ops call at all without a token", async () => {
+    const { fn, calls } = fakeFetch(() => json([]));
+    const client = createApiClient({ baseUrl: BASE, fetchFn: fn });
+    await expect(client.listApprovals({ ...AUTH, token: "" })).rejects.toMatchObject({ kind: "unauthorized" });
+    expect(calls).toEqual([]);
   });
 
   it("never touches localStorage or sessionStorage", async () => {
@@ -127,11 +154,11 @@ describe("the ops key", () => {
     await client.listApprovals(AUTH);
   });
 
-  it("refuses an empty key or user before any request is made", async () => {
+  it("refuses an empty token before any request is made", async () => {
     const { fn, calls } = fakeFetch(() => json([]));
     const client = createApiClient({ baseUrl: BASE, fetchFn: fn });
-    await expect(client.listApprovals({ key: "", user: "u" })).rejects.toMatchObject({ kind: "unauthorized" });
-    await expect(client.approve({ key: "k", user: "" }, 1)).rejects.toMatchObject({ kind: "unauthorized" });
+    await expect(client.listApprovals({ ...AUTH, token: "" })).rejects.toMatchObject({ kind: "unauthorized" });
+    await expect(client.approve({ ...AUTH, token: "", user: "" }, 1)).rejects.toMatchObject({ kind: "unauthorized" });
     expect(calls).toHaveLength(0);
   });
 });

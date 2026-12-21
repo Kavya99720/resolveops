@@ -174,7 +174,7 @@ class TestPolicyRetriever:
 
 
 class TestSearchModes:
-    """search(mode=...): "vector" (the default) and "hybrid"."""
+    """search(mode=...): "vector" (the default), "bm25" and "hybrid"."""
 
     QUERY = "claim window 7 days"
 
@@ -200,7 +200,17 @@ class TestSearchModes:
     def test_default_mode_is_vector(self, retriever):
         assert retriever.search(self.QUERY) == retriever.search(self.QUERY, mode="vector")
 
-    @pytest.mark.parametrize("mode", ["bm25", "HYBRID", ""])
+    def test_bm25_mode_order_matches_bm25_ranking(self, retriever):
+        results = retriever.search(self.QUERY, k=5, mode="bm25")
+        assert [r.chunk_id for r in results] == retriever.bm25_ranking(self.QUERY)[:5]
+
+    def test_bm25_mode_has_bm25_rank_and_no_vector_rank(self, retriever):
+        results = retriever.search(self.QUERY, k=3, mode="bm25")
+        assert results
+        assert all(r.vector_rank is None for r in results)
+        assert [r.bm25_rank for r in results] == list(range(1, len(results) + 1))
+
+    @pytest.mark.parametrize("mode", ["HYBRID", "", "semantic"])
     def test_invalid_mode_raises(self, retriever, mode):
         with pytest.raises(ValueError):
             retriever.search(self.QUERY, mode=mode)

@@ -110,8 +110,16 @@ export interface DecisionResult {
   message: string;
 }
 
-/** The operator's key and label. The screen keeps them in memory and passes them in on every ops call. */
+export type OperatorRole = "viewer" | "approver";
+
+/**
+ * The signed-in operator: the session token, the username and the role the server reported. The screen keeps
+ * it in memory only (never storage, never a cookie) and passes it in on every ops call.
+ */
 export interface OpsAuth {
-  key: string;
+  token: string;
   user: string;
+  role: OperatorRole;
+  /** When the server will end this sign-in (ISO time). */
+  expiresAt: string;
 }

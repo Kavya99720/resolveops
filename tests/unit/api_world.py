@@ -6,7 +6,7 @@ No real model, no network, no Postgres. Test modules import this file as `api_wo
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,7 +23,10 @@ from services.agent.actions.service import ActionService
 from services.agent.api.app import create_app
 from services.agent.api.deps import AppState, BoundedRecorder
 from services.agent.api.session_store import SessionStore
+from services.agent.auth.operators import start_session
+from services.agent.auth.passwords import hash_password
 from services.agent.db.base import Base
+from services.agent.db.models import OperatorRecord, OperatorRole
 from services.agent.gateway.models import ActionType, RequestReason
 from services.agent.graph.runner import AgentRunner, ConversationStore
 from services.agent.llm.groq_client import LlmClient
@@ -31,7 +34,15 @@ from services.agent.settings import ApiSettings, LlmSettings
 from services.agent.tools.read_tools import TOOL_SPECS
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-OPS_KEY = "test-ops-key-0123456789-abcdef"
+# Operator test accounts. The hash uses a tiny scrypt cost so building a world stays fast.
+APPROVER_NAME = "ops-user-1"
+VIEWER_NAME = "viewer-1"
+OPERATOR_PASSWORD = "correct-horse-battery-staple"
+OPS_TOKEN = "test-approver-token-0123456789abcdef"  # a live session of the approver
+VIEWER_TOKEN = "test-viewer-token-0123456789abcdef"  # a live session of the viewer
+OPS_HEADERS = {"Authorization": f"Bearer {OPS_TOKEN}"}
+VIEWER_HEADERS = {"Authorization": f"Bearer {VIEWER_TOKEN}"}
+FAST_HASH = hash_password(OPERATOR_PASSWORD, n=16)
 CORS_ORIGIN = "http://localhost:5173"
 
 
@@ -39,7 +50,6 @@ def build_world(
     cfg: Any,
     script: list[Any] | None = None,
     *,
-    ops_key: str = OPS_KEY,
     shop: Shop | None = None,
 ) -> SimpleNamespace:
     """The app plus handles on everything a test wants to look at."""
@@ -84,12 +94,33 @@ def build_world(
         db_factory=new_db,
         policy_config=cfg,
     )
-    settings = ApiSettings(ops_api_key=ops_key, cors_origin=CORS_ORIGIN)
+    settings = ApiSettings(cors_origin=CORS_ORIGIN)
+    _seed_operators(engine)
     state = AppState(runner, settings, SessionStore(), new_db, new_client, cfg, lambda: NOW)
     app = create_app(build_state=lambda: state, api_settings=settings)
     return SimpleNamespace(
         app=app, state=state, shop=shop, engine=engine, model=model, dbs=dbs, clients=clients, cfg=cfg
     )
+
+
+def _seed_operators(engine: Any) -> None:
+    """One approver and one viewer, each with a live session (tokens above)."""
+    with DbSession(engine) as db:
+        for name, role, token in (
+            (APPROVER_NAME, OperatorRole.APPROVER, OPS_TOKEN),
+            (VIEWER_NAME, OperatorRole.VIEWER, VIEWER_TOKEN),
+        ):
+            operator = OperatorRecord(
+                username=name,
+                password_hash=FAST_HASH,
+                role=role,
+                is_active=True,
+                failed_attempts=0,
+                created_at=NOW,
+            )
+            db.add(operator)
+            db.commit()
+            start_session(db, operator, NOW, timedelta(hours=8), token)
 
 
 def seed(world: SimpleNamespace, proposal: ProposalInput, *, session_id: str = "sess-seed") -> int:

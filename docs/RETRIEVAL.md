@@ -7,7 +7,7 @@ Two searches run over the chunks:
 - **Vector search:** `BAAI/bge-small-en-v1.5` embeddings (FastEmbed) stored in an in-memory ChromaDB collection with cosine distance.
 - **BM25:** a word-match index (`rank-bm25`).
 
-Reciprocal Rank Fusion (RRF) can merge the two ranked lists into one. `PolicyRetriever.search(query, k=4, mode="vector")` supports both: `mode="vector"` (the default) or `mode="hybrid"`.
+Reciprocal Rank Fusion (RRF) can merge the two ranked lists into one. `PolicyRetriever.search(query, k=4, mode="vector")` supports three modes: `"vector"` (the default), `"bm25"` (word match only, no embedding) and `"hybrid"`.
 
 ## How it was tested
 - 15 **tuning** queries, used to try ideas.
@@ -30,7 +30,7 @@ The agent uses **vector-only search by default**. The agent reads the top 4 chun
 
 **Stopword removal was rejected** because it hurt the held-out queries.
 
-Hybrid stays available (`mode="hybrid"`) so we can try it again later.
+Hybrid stays available so we can try it again later. The default did NOT change. The agent reads the mode from the environment variable `POLICY_SEARCH_MODE` (`vector`, `bm25` or `hybrid`; unset, empty or unknown means `vector`), so a different mode can be tried without a code change. No reranker was added.
 
 ## Honest limits
 - The corpus is small: 6 documents, 41 chunks.
@@ -45,5 +45,14 @@ From the project root, with the virtual environment active:
 ```
 python -m scripts.retrieval_check --experiment
 ```
+
+To compare vector, BM25 and hybrid on the tuning queries and then on the held-out queries:
+
+```
+python -m scripts.retrieval_check
+python -m scripts.retrieval_check --heldout
+```
+
+Each prints one table (hit@1, hit@4, MRR) with a row per method. New comparison numbers (they do not replace the table above, which is from the earlier run): TO FILL AFTER RUN.
 
 The first run downloads the embedding model. The plain `python -m scripts.retrieval_check` prints a table for the 15 tuning queries, and `--verbose` adds per-query ranks. The query files are `evals/retrieval/queries.yaml` and `evals/retrieval/heldout.yaml`.

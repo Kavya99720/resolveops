@@ -1,18 +1,18 @@
 """Shared state and FastAPI dependencies of the Agent API, including the ops authentication.
 
-OPS AUTH IS DEMO-GRADE AND NOT FOR PRODUCTION. How it works:
-1. A server-side OPS_API_KEY (environment / .env, never in code) must be set. If it is not, every
-   ops endpoint answers 503 ("not configured"): it fails closed and is never open.
-2. The caller sends it in the X-Ops-Key header. It is compared in constant time (SHA-256 digests
-   with secrets.compare_digest). It is never logged, echoed or returned.
-3. The caller also sends an X-Ops-User label (1 to 60 characters). It becomes `decided_by`.
-4. A role never comes from chat text, and a customer session id is not an ops credential.
-Known limits (accepted for the demo): one shared secret, no per-user identity, no rotation and no
-lockout after wrong guesses, so the key must be long and random.
+OPS AUTH: each operator has their own account (services/agent/auth). How a request is checked:
+1. The caller sends `Authorization: Bearer <token>`, the token from POST /api/ops/auth/login.
+   The token is in the page's memory, never a cookie, so the browser cannot attach it to a
+   forged cross-site request (no CSRF token is needed; add one before ever using cookies).
+2. The server looks the token up (only its hash is stored). Unknown, expired, signed-out and
+   switched-off all give the same 401. The identity (username, role) comes from the database.
+3. Reading the queue needs any role. Approve and deny need the `approver` role (403 otherwise).
+4. `decided_by` in approvals and the audit log is the signed-in username, set by the server.
+A role never comes from chat text, and a customer session id is not an operator token.
+Known limits: no multi-factor sign-in and no per-IP throttle (lockout is per account).
 
 THE DEMO LOGIN (POST /api/sessions) IS OPEN BY DESIGN: anyone who can reach the API may pick any
-demo customer. That is demo-grade too. For M6: the ops UI must ask the operator to TYPE the ops key
-and must never bundle it (not in the JavaScript, not in a build-time variable, not in the repo).
+demo customer. That is demo-grade; the customer side is not part of the operator accounts.
 
 Per-request resources (DB session, Commerce client, ActionService) are created in generator
 dependencies and closed on every exit. The PolicyRetriever, LLM client and policy config are
@@ -21,14 +21,11 @@ created once, in the app's lifespan (see app.py).
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import re
-import secrets
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -38,6 +35,7 @@ from services.agent.actions.evidence import EvidenceBuilder
 from services.agent.actions.executor import Executor
 from services.agent.actions.service import ActionService
 from services.agent.api.session_store import SessionStore
+from services.agent.auth.operators import AuthPolicy, OperatorIdentity, authenticate
 from services.agent.gateway.models import PolicyConfig
 from services.agent.graph.runner import AgentRunner
 from services.agent.settings import ApiSettings
@@ -46,7 +44,6 @@ from services.agent.tools.results import LlmCallRecord, ToolCallRecord, TurnSumm
 
 log = logging.getLogger("services.agent.api")
 
-OPS_LABEL = re.compile(r"[A-Za-z0-9 ._@-]{1,60}")
 MAX_KEPT_RECORDS = 1000
 
 
@@ -82,13 +79,13 @@ class AppState:
     new_commerce_client: Callable[[], CommerceClient]
     policy_config: PolicyConfig
     clock: Callable[[], datetime]
+    # Operator sign-ins (expiry, lockout) must use REAL time. `clock` is the fixed demo clock
+    # (2026-11-20 unless USE_REAL_CLOCK=1), under which a session would never expire.
+    auth_clock: Callable[[], datetime] | None = None
 
-
-@dataclass(frozen=True)
-class OpsUser:
-    """The operator behind an ops request. `label` is the validated X-Ops-User value."""
-
-    label: str
+    def auth_now(self) -> datetime:
+        """Real time for sign-ins (falls back to `clock` only in tests that do not set auth_clock)."""
+        return (self.auth_clock or self.clock)()
 
 
 def build_real_state(settings: ApiSettings) -> AppState:
@@ -124,7 +121,16 @@ def build_real_state(settings: ApiSettings) -> AppState:
         db_factory=db_factory,
         policy_config=policy_config,
     )
-    return AppState(runner, settings, SessionStore(), db_factory, new_client, policy_config, clock)
+    return AppState(
+        runner,
+        settings,
+        SessionStore(),
+        db_factory,
+        new_client,
+        policy_config,
+        clock,
+        auth_clock=lambda: datetime.now(UTC),
+    )
 
 
 def get_state(request: Request) -> AppState:
@@ -134,31 +140,6 @@ def get_state(request: Request) -> AppState:
 
 
 State = Annotated[AppState, Depends(get_state)]
-
-
-def _same_secret(given: str, expected: str) -> bool:
-    """Constant-time comparison that also hides the length (compares SHA-256 digests)."""
-    return secrets.compare_digest(
-        hashlib.sha256(given.encode("utf-8")).digest(),
-        hashlib.sha256(expected.encode("utf-8")).digest(),
-    )
-
-
-def require_ops(
-    state: State,
-    x_ops_key: Annotated[str | None, Header()] = None,
-    x_ops_user: Annotated[str | None, Header()] = None,
-) -> OpsUser:
-    """Check the ops key and the operator label. See the module docstring for the rules."""
-    expected = state.settings.ops_api_key
-    if not expected:
-        raise HTTPException(status_code=503, detail="Ops access is not configured")
-    if not x_ops_key or not _same_secret(x_ops_key, expected):
-        raise HTTPException(status_code=401, detail="Invalid or missing ops key")
-    label = (x_ops_user or "").strip()
-    if not OPS_LABEL.fullmatch(label):
-        raise HTTPException(status_code=400, detail="Invalid X-Ops-User")
-    return OpsUser(label)
 
 
 def close_db(db: DbSession) -> None:
@@ -195,5 +176,52 @@ def ops_service(state: State, db: Annotated[DbSession, Depends(ops_db)]) -> Iter
 
 
 OpsDb = Annotated[DbSession, Depends(ops_db)]
+
+SIGN_IN_REQUIRED = "Sign in required"
+CANNOT_DECIDE = "Your role cannot approve or deny"
+
+
+def auth_policy(state: AppState) -> AuthPolicy:
+    """The sign-in rules from the settings."""
+    cfg = state.settings
+    return AuthPolicy(
+        session_ttl=timedelta(seconds=cfg.ops_session_ttl_s),
+        max_failed=cfg.ops_max_failed_logins,
+        lockout=timedelta(seconds=cfg.ops_lockout_s),
+    )
+
+
+def bearer_token(authorization: str | None) -> str | None:
+    """The token from `Authorization: Bearer <token>`, or None if the header is missing or odd."""
+    if not authorization:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    token = token.strip()
+    return token if scheme.lower() == "bearer" and token else None
+
+
+def require_ops(
+    state: State,
+    db: OpsDb,
+    authorization: Annotated[str | None, Header()] = None,
+) -> OperatorIdentity:
+    """Any signed-in operator. One fixed 401 for every kind of failure."""
+    token = bearer_token(authorization)
+    found = authenticate(db, token, state.auth_now()) if token else None
+    if found is None:
+        raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)
+    return found[0]
+
+
+OpsUserDep = Annotated[OperatorIdentity, Depends(require_ops)]
+
+
+def require_approver(user: OpsUserDep) -> OperatorIdentity:
+    """A signed-in operator whose role may approve and deny."""
+    if not user.can_decide:
+        raise HTTPException(status_code=403, detail=CANNOT_DECIDE)
+    return user
+
+
+ApproverDep = Annotated[OperatorIdentity, Depends(require_approver)]
 OpsService = Annotated[ActionService, Depends(ops_service)]
-OpsUserDep = Annotated[OpsUser, Depends(require_ops)]

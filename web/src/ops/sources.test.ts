@@ -19,9 +19,9 @@ describe("operator screen sources", () => {
     }
   });
 
-  it("never read the key out of the sign-in data to show or send it anywhere", () => {
+  it("never read the token out of the sign-in data to show or send it anywhere", () => {
     for (const [name, source] of files) {
-      expect(source, name).not.toMatch(/\bauth\.key\b|\bopsAuth\.key\b/);
+      expect(source, name).not.toMatch(/\bauth\.token\b|\bopsAuth\.token\b/);
     }
   });
 });

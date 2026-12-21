@@ -59,7 +59,8 @@ from scripts.smoke_scenarios import (
 from services.agent.actions.outcome import outcome_for_record
 from services.agent.api.app import create_app
 from services.agent.api.deps import AppState, build_real_state
-from services.agent.db.models import ActionRequestRecord, ApprovalRecord
+from services.agent.auth.operators import create_operator, set_password
+from services.agent.db.models import ActionRequestRecord, ApprovalRecord, OperatorRole
 from services.agent.graph.promise import PromiseContext, find_violations
 from services.agent.llm.groq_client import _safe_part as redact_and_cut  # redact keys, cut to 400
 from services.agent.settings import ApiSettings, load_settings
@@ -548,6 +549,21 @@ def _pause_arg(value: str) -> float:
     return seconds
 
 
+def _smoke_operator_headers(client: TestClient, state: AppState) -> dict[str, str]:
+    """Make (or reset) the smoke approver account with a random password and sign in as it.
+
+    The password lives only in this process and is never printed.
+    """
+    password = secrets.token_urlsafe(24)
+    with db_session(state) as db:
+        try:
+            create_operator(db, OPS_USER, password, OperatorRole.APPROVER, state.auth_now())
+        except ValueError:  # the account exists from an earlier run: give it a new password
+            set_password(db, OPS_USER, password, state.auth_now())
+    response = client.post("/api/ops/auth/login", json={"username": OPS_USER, "password": password})
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
 def main(argv: list[str] | None = None) -> int:
     """Check the guards, run the scenarios and the approve/reject steps, print the report."""
     parser = argparse.ArgumentParser(description="Real-model action smoke (real Groq calls).")
@@ -571,8 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:  # noqa: BLE001 - type only: the text could hold a URL or key
         print(f"SETUP FAILED: {type(error).__name__}")
         return 2
-    ops_key = secrets.token_urlsafe(32)  # lives only in this process
-    settings = ApiSettings(ops_api_key=ops_key)
+    settings = ApiSettings()
     try:
         print("Loading the policy index and the model client (the first run downloads the embedding model)...")
         state = build_real_state(settings)
@@ -586,11 +601,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.show_400:
         state.runner._llm.capture_400 = True  # in-memory debug switch, off by default
     app = create_app(build_state=lambda: state, api_settings=settings)
-    headers = {"X-Ops-Key": ops_key, "X-Ops-User": OPS_USER}
     rows: list[ResultRow] = []
     action_ids: dict[str, int] = {}
     sessions: dict[str, str] = {}
     with TestClient(app, raise_server_exceptions=False) as client:
+        headers = _smoke_operator_headers(client, state)
         print(f"Running {len(SCENARIOS)} scenarios (k=1, pause {args.pause:g}s between them).")
         for index, scenario in enumerate(SCENARIOS):
             if index and args.pause > 0:

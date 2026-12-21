@@ -36,9 +36,9 @@ describe("opsErrorMessage", () => {
     expect(AUTH_LOST_NOTICE).toContain("sign in again");
   });
 
-  it("says the operator console is not configured on a 503 at sign-in", () => {
+  it("says the operator console is not available on a 503 at sign-in", () => {
     expect(opsErrorMessage(new ApiError("unavailable", 503), "signin")).toBe(NOT_CONFIGURED);
-    expect(NOT_CONFIGURED).toContain("not configured");
+    expect(NOT_CONFIGURED).toContain("not available");
   });
 
   it("says the order system is unreachable, and the case still waits, on a 503 during a decision", () => {
@@ -75,10 +75,10 @@ describe("opsErrorMessage", () => {
 
 describe("operator name pattern", () => {
   it("matches what the server accepts", () => {
-    for (const ok of ["priya", "priya demo", "p.sharma@demo", "a-b_c", "x".repeat(60)]) {
+    for (const ok of ["priya", "abc", "p.sharma@demo", "a-b_c", "Priya", "x".repeat(60)]) {
       expect(OPERATOR_NAME_PATTERN.test(ok)).toBe(true);
     }
-    for (const bad of ["", "x".repeat(61), "priya!", "<b>", "a/b", "é"]) {
+    for (const bad of ["", "ab", "x".repeat(61), "priya demo", "priya!", "<b>", "a/b", "é"]) {
       expect(OPERATOR_NAME_PATTERN.test(bad)).toBe(false);
     }
   });

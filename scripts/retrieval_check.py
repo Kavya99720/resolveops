@@ -159,13 +159,19 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="compare hybrid configs (stopwords, weights) on tuning and held-out queries",
     )
+    parser.add_argument(
+        "--heldout",
+        action="store_true",
+        help="score the held-out queries (evals/retrieval/heldout.yaml) instead of the tuning ones",
+    )
     args = parser.parse_args(argv)
 
     if args.experiment:
         run_experiment()
         return
 
-    queries = load_queries()
+    queries = load_queries(HELDOUT_PATH if args.heldout else QUERIES_PATH)
+    print(f"{'Held-out' if args.heldout else 'Tuning'} queries ({len(queries)})")
     chunks = load_policy_chunks()
     check_expected_exist(queries, {chunk.chunk_id for chunk in chunks})
     retriever = PolicyRetriever(chunks)

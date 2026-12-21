@@ -276,7 +276,7 @@ def test_delivered_not_received_order_is_investigated_with_the_right_tools() -> 
 
     # The code-run policy search uses a fixed query, never the customer's words.
     (query, kwargs) = agent.policy.calls[0]
-    assert "SECRET-CUSTOMER-TEXT" not in query and kwargs == {"k": 4}
+    assert "SECRET-CUSTOMER-TEXT" not in query and kwargs == {"k": 4, "mode": "vector"}
 
     # Records hold no headers, keys, or customer message text.
     everything = all_records_text(agent)

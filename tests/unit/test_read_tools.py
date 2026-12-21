@@ -464,10 +464,11 @@ def test_timeline_item_join_days_ago_note_truncation_and_event_cap() -> None:
 # ---------- search_policy ----------
 
 
-def test_search_policy_returns_chunk_ids_and_caps_at_four() -> None:
+def test_search_policy_returns_chunk_ids_and_caps_at_four(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POLICY_SEARCH_MODE", raising=False)
     env = build()
     result = env.tools.search_policy("  how long do refunds take?  ")
-    assert env.policy.calls == [("how long do refunds take?", {"k": 4})]  # default mode: none passed
+    assert env.policy.calls == [("how long do refunds take?", {"k": 4, "mode": "vector"})]
     assert len(result.view["results"]) == 4
     assert result.view["results"][0] == {
         "chunk_id": "refunds-0",
@@ -476,6 +477,21 @@ def test_search_policy_returns_chunk_ids_and_caps_at_four() -> None:
         "text": "Text 0",
     }
     assert env.seen == []
+
+
+@pytest.mark.parametrize("value", ["bm25", "hybrid", " HYBRID "])
+def test_search_policy_uses_mode_from_env(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("POLICY_SEARCH_MODE", value)
+    env = build()
+    env.tools.search_policy("refund time")
+    assert env.policy.calls[0][1]["mode"] == value.strip().lower()
+
+
+def test_search_policy_unknown_mode_falls_back_to_vector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POLICY_SEARCH_MODE", "semantic")
+    env = build()
+    env.tools.search_policy("refund time")
+    assert env.policy.calls[0][1]["mode"] == "vector"
 
 
 @pytest.mark.parametrize("query", ["", "   ", "x" * 501])
@@ -608,3 +624,20 @@ def test_turn_id_defaults_to_none_and_old_constructors_still_work() -> None:
 def test_naive_now_is_rejected() -> None:
     with pytest.raises(ValueError):
         build(now=datetime(2026, 11, 20, 12, 0))
+
+
+# ---------- injection detector (flag and log only) ----------
+
+
+def test_courier_notes_are_scanned_but_never_changed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The detector sees each note and the result is ignored: the note still reaches the model."""
+    seen: list[tuple[str, str]] = []
+
+    def fake_flag(text: object, source: str) -> None:
+        seen.append((str(text), source))
+
+    monkeypatch.setattr("services.agent.tools.read_tools.flag_and_log", fake_flag)
+    result = build().tools.get_shipment_timeline("DM-10009")
+    assert seen and all(source == "tool:get_shipment_timeline" for _, source in seen)
+    shown = result.view["shipments"][0]["events"][1]["note"]
+    assert shown in [text for text, _ in seen]

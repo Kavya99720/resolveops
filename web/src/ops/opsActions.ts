@@ -5,7 +5,7 @@ import type { DecisionKind } from "./decisionMessage";
 import { OPERATOR_NAME_PATTERN, opsErrorMessage } from "./opsErrors";
 import type { OpsAction } from "./opsState";
 
-export type OpsClient = Pick<ApiClient, "listApprovals" | "getApproval" | "approve" | "deny">;
+export type OpsClient = Pick<ApiClient, "listApprovals" | "getApproval" | "approve" | "deny" | "login" | "logout">;
 
 export interface OpsCallbacks {
   dispatch: (action: OpsAction) => void;
@@ -86,18 +86,17 @@ export async function submitDecision(
 export type SignInResult = { ok: true; auth: OpsAuth } | { ok: false; message: string };
 
 /**
- * Check the name and key by asking for one waiting case. There is no "who am I" call, so a
- * successful list is the proof that the key works. Never throws. The key is only passed on as a header.
+ * Sign in with a username and password. The server answers with a session token and the operator's role.
+ * Never throws. The password is only passed on in the request body; it is not kept or put in any message.
  */
-export async function signIn(client: OpsClient, name: string, key: string): Promise<SignInResult> {
+export async function signIn(client: OpsClient, name: string, password: string): Promise<SignInResult> {
   const user = name.trim();
   if (!OPERATOR_NAME_PATTERN.test(user)) {
-    return { ok: false, message: "Enter your name using letters, numbers, spaces and . _ @ - (up to 60 characters)." };
+    return { ok: false, message: "Enter your username using letters, numbers and . _ @ - (3 to 60 characters)." };
   }
-  if (key === "") return { ok: false, message: "Enter the operator key." };
-  const auth: OpsAuth = { key, user };
+  if (password === "") return { ok: false, message: "Enter your password." };
   try {
-    await client.listApprovals(auth, "pending", 1);
+    const auth: OpsAuth = await client.login(user, password);
     return { ok: true, auth };
   } catch (error) {
     return { ok: false, message: opsErrorMessage(asApiError(error), "signin") };

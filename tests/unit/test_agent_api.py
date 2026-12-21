@@ -1,9 +1,9 @@
 """Tests for the Agent API (M5-7) with FastAPI's TestClient.
 
 Everything is fake: scripted chat model, fake Commerce (it records writes), in-memory SQLite.
-They prove OUR wiring: identity comes from the server, ops needs the key, approve/deny only go
-through ActionService, errors are fixed text, nothing private leaks. The ops key here is a test
-value; the real one lives in .env and is never read by these tests.
+They prove OUR wiring: identity comes from the server, ops needs a signed-in operator, approve/deny only go
+through ActionService, errors are fixed text, nothing private leaks. The operator tokens here are
+test values; operator sign-in itself is tested in test_ops_auth.py.
 """
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ from typing import Any
 import pytest
 from api_world import (
     CORS_ORIGIN,
-    OPS_KEY,
+    OPS_HEADERS,
+    OPS_TOKEN,
+    VIEWER_HEADERS,
     build_world,
     escalation,
     refund_needing_review,
@@ -43,7 +45,7 @@ from services.agent.db.models import ActionRequestRecord, ApprovalRecord
 from services.agent.graph.guard import EMPTY_MESSAGE, TOO_LONG_MESSAGE
 from services.agent.settings import ApiSettings
 
-OPS = {"X-Ops-Key": OPS_KEY, "X-Ops-User": "ops-user-1"}
+OPS = OPS_HEADERS
 PROPOSE_REVIEW = {"action_type": "REQUEST_REFUND", "order_id": ORDER_ID, "reason": "OTHER"}
 
 
@@ -202,7 +204,7 @@ def test_a_decision_turn_returns_the_trace_from_the_real_decision(world) -> None
 
 
 def test_the_trace_is_null_when_the_flag_is_off(world) -> None:
-    world.state.settings = ApiSettings(ops_api_key=OPS_KEY, cors_origin=CORS_ORIGIN, trace_enabled=False)
+    world.state.settings = ApiSettings(cors_origin=CORS_ORIGIN, trace_enabled=False)
     body = _action_turn(world)
     assert body["trace"] is None
     assert body["reply"].endswith(SENT_FOR_APPROVAL_MESSAGE)  # the reply itself is unchanged
@@ -290,48 +292,38 @@ OPS_ROUTES = [
 
 
 @pytest.mark.parametrize(("method", "path"), OPS_ROUTES)
-def test_ops_is_closed_without_a_configured_key(cfg, method, path) -> None:
-    world = build_world(cfg, ops_key="")
-    for client in make_client(world):
-        response = client.request(method, path, headers=OPS)
-    assert (response.status_code, response.json()) == (503, {"detail": "Ops access is not configured"})
-
-
-@pytest.mark.parametrize(("method", "path"), OPS_ROUTES)
-def test_ops_refuses_a_missing_or_wrong_key(client, method, path) -> None:
+def test_ops_refuses_a_missing_or_wrong_token(client, method, path) -> None:
     session_id = new_session(client)
     attempts = [
         {},
-        {"X-Ops-User": "ops-user-1"},
-        {"X-Ops-Key": "wrong", "X-Ops-User": "ops-user-1"},
-        {"X-Ops-Key": OPS_KEY + "x", "X-Ops-User": "ops-user-1"},  # different length
-        {"X-Ops-Key": session_id, "X-Ops-User": "ops-user-1"},  # a customer session is not a key
-        {"X-Ops-Key": "", "X-Ops-User": "ops-user-1"},
+        {"Authorization": "Bearer wrong"},
+        {"Authorization": f"Bearer {OPS_TOKEN}x"},  # one character too long
+        {"Authorization": f"Bearer {session_id}"},  # a customer session is not an operator token
+        {"Authorization": "Bearer "},
+        {"Authorization": OPS_TOKEN},  # no Bearer word
+        {"Authorization": f"Basic {OPS_TOKEN}"},
+        {"X-Ops-Key": OPS_TOKEN, "X-Ops-User": "ops-user-1"},  # the old shared-key headers are gone
     ]
     for headers in attempts:
         response = client.request(method, path, headers=headers)
-        assert (response.status_code, response.json()) == (
-            401,
-            {"detail": "Invalid or missing ops key"},
-        )
+        assert (response.status_code, response.json()) == (401, {"detail": "Sign in required"})
 
 
-@pytest.mark.parametrize("label", ["", "   ", "x" * 61, "bad;label", "a\tb"])
-def test_ops_needs_a_valid_operator_label(client, label) -> None:
-    headers = {"X-Ops-Key": OPS_KEY, "X-Ops-User": label}
-    response = client.get("/api/ops/approvals", headers=headers)
-    assert (response.status_code, response.json()) == (400, {"detail": "Invalid X-Ops-User"})
-    assert client.get("/api/ops/approvals", headers={"X-Ops-Key": OPS_KEY}).status_code == 400
-
-
-def test_the_right_key_and_label_get_in(client) -> None:
+def test_a_valid_token_gets_in(client) -> None:
     assert client.get("/api/ops/approvals", headers=OPS).json() == []
-    longest = {"X-Ops-Key": OPS_KEY, "X-Ops-User": "o" * 60}
-    assert client.get("/api/ops/approvals", headers=longest).status_code == 200
+    assert client.get("/api/ops/approvals", headers=VIEWER_HEADERS).json() == []  # a viewer may read
 
 
-def test_a_missing_ops_key_does_not_stop_sessions_or_chat(cfg) -> None:
-    world = build_world(cfg, [text("Which order?")], ops_key="")
+@pytest.mark.parametrize("path", ["/approve", "/deny"])
+def test_a_viewer_cannot_approve_or_deny(world, client, path) -> None:
+    approval = pending_refund(world)
+    response = client.post(f"/api/ops/approvals/{approval}{path}", headers=VIEWER_HEADERS)
+    assert (response.status_code, response.json()) == (403, {"detail": "Your role cannot approve or deny"})
+    assert approval_row(world, approval).status == "PENDING"  # nothing changed
+
+
+def test_sessions_and_chat_need_no_operator(cfg) -> None:
+    world = build_world(cfg, [text("Which order?")])
     for client in make_client(world):
         session_id = new_session(client)
         response = client.post(f"/api/sessions/{session_id}/messages", json={"text": "help"})
@@ -521,7 +513,7 @@ def test_audit_listing_is_per_session_oldest_first_with_a_limit(world, client) -
 # ---------- no secrets or personal data ----------
 
 PRIVATE = (
-    OPS_KEY,
+    OPS_TOKEN,
     "sk-",
     "Asha",
     "Ravi",
@@ -557,7 +549,7 @@ def test_no_response_contains_secrets_or_personal_data(world, monkeypatch) -> No
         ):
             bodies.append(client.get(path, headers=OPS).text)
         bodies.append(client.post(f"/api/ops/approvals/{approval}/approve", headers=OPS).text)
-        bodies.append(client.get("/api/ops/approvals", headers={"X-Ops-Key": "wrong"}).text)
+        bodies.append(client.get("/api/ops/approvals", headers={"Authorization": "Bearer wrong"}).text)
     everything = "\n".join(bodies)
     for private in PRIVATE:
         assert private not in everything, private
@@ -572,7 +564,7 @@ def test_cors_allows_only_the_configured_origin(client) -> None:
         headers={
             "Origin": CORS_ORIGIN,
             "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "content-type,x-ops-key,x-ops-user",
+            "Access-Control-Request-Headers": "content-type,authorization",
         },
     )
     assert ok.status_code == 200
@@ -598,7 +590,7 @@ def test_a_failed_startup_raises_with_only_the_exception_type() -> None:
     def broken() -> Any:
         raise ValueError("secret-url http://user:password@host/db")
 
-    app = create_app(build_state=broken, api_settings=ApiSettings(ops_api_key=""))
+    app = create_app(build_state=broken, api_settings=ApiSettings())
     with pytest.raises(RuntimeError) as error:
         with TestClient(app):
             pass
@@ -606,10 +598,9 @@ def test_a_failed_startup_raises_with_only_the_exception_type() -> None:
     assert "password" not in repr(error.value)
 
 
-def test_settings_hide_the_ops_key_and_reject_a_wildcard_origin(monkeypatch) -> None:
+def test_settings_reject_a_wildcard_origin(monkeypatch) -> None:
     from services.agent.settings import load_api_settings
 
-    assert OPS_KEY not in repr(ApiSettings(ops_api_key=OPS_KEY))
     monkeypatch.setenv("AGENT_CORS_ORIGIN", "*")
     with pytest.raises(RuntimeError):
         load_api_settings()

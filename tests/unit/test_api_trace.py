@@ -247,4 +247,4 @@ def test_an_unclear_trace_flag_is_refused_without_echoing_the_value() -> None:
 
 
 def test_api_settings_default_has_the_trace_on() -> None:
-    assert ApiSettings(ops_api_key="").trace_enabled is True
+    assert ApiSettings().trace_enabled is True

@@ -38,6 +38,7 @@ from services.agent.tools.results import Recorder, TurnSummary
 
 from .build import build_graph
 from .guard import EMPTY_MESSAGE, check_user_message
+from .injection import flag_and_log
 from .nodes import DOWN_MESSAGE, AgentNodes
 from .state import AgentState, EndedReason
 
@@ -147,6 +148,7 @@ class AgentRunner:
                 0,
             )
         text = guard.clean_text
+        flag_and_log(text, "customer_message")  # log only: the result changes nothing
 
         conversation = self.store.get(session.session_id)
         state: AgentState = {

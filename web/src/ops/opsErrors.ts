@@ -4,16 +4,16 @@ import type { ApiError } from "../api/errors";
 /** Where the failed call happened. The same status can need a different sentence in each place. */
 export type OpsContext = "signin" | "queue" | "detail" | "decision";
 
-export const AUTH_LOST_NOTICE = "The operator key was not accepted. Please sign in again.";
-export const NOT_CONFIGURED = "The operator console is not configured on this server (no operator key is set).";
+export const AUTH_LOST_NOTICE = "Your sign-in was not accepted or has ended. Please sign in again.";
+export const NOT_CONFIGURED = "The operator console is not available on this server right now.";
 const ORDER_UNREACHABLE = "The order system is not reachable. The case is still waiting. Try again.";
 const CASE_GONE = "This case is no longer there. Refresh the queue.";
 const ALREADY_DECIDED = "Someone else already decided this case. Refresh the queue.";
 const NOTE_REJECTED = "The note was not accepted. Keep it under 500 characters.";
 const NAME_REJECTED = "That operator name was not accepted.";
 
-/** The operator name pattern the server accepts (X-Ops-User): 1 to 60 of letters, digits, space . _ @ -. */
-export const OPERATOR_NAME_PATTERN = /^[A-Za-z0-9 ._@-]{1,60}$/;
+/** The username pattern the server accepts: 3 to 60 of letters, digits and . _ @ - (it ignores upper case). */
+export const OPERATOR_NAME_PATTERN = /^[A-Za-z0-9._@-]{3,60}$/;
 
 /**
  * The sentence for a failed ops call. Server text is never shown.

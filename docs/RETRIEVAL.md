@@ -53,6 +53,32 @@ python -m scripts.retrieval_check
 python -m scripts.retrieval_check --heldout
 ```
 
-Each prints one table (hit@1, hit@4, MRR) with a row per method. New comparison numbers (they do not replace the table above, which is from the earlier run): TO FILL AFTER RUN.
+Each prints one table (hit@1, hit@4, MRR) with a row per method.
+
+### Three-mode comparison (run 2026-12-21)
+
+Run with `python -m scripts.retrieval_check` (tuning) and `python -m scripts.retrieval_check --heldout`. These numbers do not replace the pooled table above, which is from the earlier run.
+
+Tuning set, 15 queries:
+
+| Method | hit@1 | hit@4 | MRR |
+|---|---|---|---|
+| Vector | 0.53 | 0.93 | 0.71 |
+| BM25 | 0.53 | 0.73 | 0.64 |
+| Hybrid | 0.67 | 0.80 | 0.72 |
+
+Held-out set, 10 queries:
+
+| Method | hit@1 | hit@4 | MRR |
+|---|---|---|---|
+| Vector | 0.80 | 1.00 | 0.86 |
+| BM25 | 0.40 | 0.80 | 0.58 |
+| Hybrid | 0.90 | 1.00 | 0.93 |
+
+What this shows and does not show:
+- 25 queries are too few to justify changing the default, so **vector stays the default**.
+- BM25 alone is weaker than vector on both sets (hit@4 0.73 vs 0.93 on tuning, 0.80 vs 1.00 on held-out).
+- Hybrid ranked the right chunk first more often on both sets, but on the tuning set it found it in the top 4 less often than vector (0.80 vs 0.93). On the held-out set both found it every time. With 10 to 15 queries, one query moves a number by 7 to 10 points.
+- Both query sets were written by one person, not by real customers.
 
 The first run downloads the embedding model. The plain `python -m scripts.retrieval_check` prints a table for the 15 tuning queries, and `--verbose` adds per-query ranks. The query files are `evals/retrieval/queries.yaml` and `evals/retrieval/heldout.yaml`.

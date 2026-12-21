@@ -28,16 +28,23 @@ const noop = () => {};
 const never = async (): Promise<never> => {
   throw new Error("not used");
 };
-const client: OpsClient = { listApprovals: never, getApproval: never, approve: never, deny: never };
+const client: OpsClient = {
+  listApprovals: never,
+  getApproval: never,
+  approve: never,
+  deny: never,
+  login: never,
+  logout: never,
+};
 
 describe("sign-in form", () => {
-  it("has labelled name and key fields, and the key is a password field that is not remembered", () => {
+  it("has labelled username and password fields, and the password is a password field that is not remembered", () => {
     const html = clean(renderToString(<OpsSignIn client={client} notice={null} onSignedIn={noop} />));
     expect(html).toContain("Operator sign-in");
-    expect(html).toContain('<label for="ops-name">Operator name</label>');
-    expect(html).toContain('<label for="ops-key">Operator key</label>');
-    expect(html).toMatch(/<input id="ops-key"[^>]*type="password"/);
-    expect(html).toMatch(/<input id="ops-key"[^>]*autoComplete="off"|<input id="ops-key"[^>]*autocomplete="off"/);
+    expect(html).toContain('<label for="ops-name">Username</label>');
+    expect(html).toContain('<label for="ops-password">Password</label>');
+    expect(html).toMatch(/<input id="ops-password"[^>]*type="password"/);
+    expect(html).toMatch(/<input id="ops-password"[^>]*autoComplete="off"|<input id="ops-password"[^>]*autocomplete="off"/);
     expect(html).toContain("Sign in");
     expect(html).not.toContain("role=\"alert\"");
   });
@@ -55,8 +62,8 @@ describe("sign-in form", () => {
     expect(html).not.toContain("Sign out");
   });
 
-  it("explains that the operator console is not configured with the fixed sentence", () => {
-    expect(NOT_CONFIGURED).toContain("not configured");
+  it("explains that the operator console is not available with the fixed sentence", () => {
+    expect(NOT_CONFIGURED).toContain("not available");
   });
 });
 
@@ -65,7 +72,7 @@ describe("signed-in screen", () => {
     renderToString(
       <OpsScreen
         client={client}
-        auth={{ key: KEY, user: "priya" }}
+        auth={{ token: KEY, user: "priya", role: "approver", expiresAt: "2026-12-20T20:00:00Z" }}
         notice={null}
         onSignedIn={noop}
         onSignOut={noop}
@@ -82,7 +89,7 @@ describe("signed-in screen", () => {
     expect(html).toContain("Select a case from the queue.");
   });
 
-  it("never puts the key in the markup", () => {
+  it("never puts the token in the markup", () => {
     expect(html).not.toContain(KEY);
     expect(html).not.toContain("SENTINEL");
   });

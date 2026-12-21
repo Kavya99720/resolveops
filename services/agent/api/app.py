@@ -5,9 +5,9 @@
 Startup (lifespan) builds the shared, expensive pieces ONCE: LLM client, policy index, policy
 config, database session factory. If anything fails, the app does not start: the error is
 re-raised as "Agent API startup failed: <ExceptionType>" (never a value, URL or key) and uvicorn
-exits. A missing OPS_API_KEY does not stop startup; ops endpoints then answer 503.
+exits. Operators are rows in the database (create the first one with scripts/create_operator.py).
 
-Security notes: see deps.py (demo-grade ops key, open demo login, what the M6 ops UI must do).
+Security notes: see deps.py (operator accounts, open demo customer login).
 CORS allows exactly one origin (AGENT_CORS_ORIGIN, default http://localhost:5173).
 All error bodies are fixed text; no stack trace or exception message is ever returned.
 """
@@ -24,7 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from services.agent.api import routes_ops, routes_sessions
+from services.agent.api import routes_auth, routes_ops, routes_sessions
 from services.agent.api.deps import AppState, build_real_state
 from services.agent.settings import ApiSettings, load_api_settings
 
@@ -55,9 +55,10 @@ def create_app(
         allow_origins=[settings.cors_origin],
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Ops-Key", "X-Ops-User"],
+        allow_headers=["Content-Type", "Authorization"],
     )
     app.include_router(routes_sessions.router)
+    app.include_router(routes_auth.router)
     app.include_router(routes_ops.router)
 
     @app.get("/healthz")

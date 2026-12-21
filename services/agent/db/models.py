@@ -68,6 +68,13 @@ class AuditActor(enum.StrEnum):
     SYSTEM = "system"
 
 
+class OperatorRole(enum.StrEnum):
+    """What an operator may do. viewer: read the queue and cases. approver: also approve and deny."""
+
+    VIEWER = "viewer"
+    APPROVER = "approver"
+
+
 # The one list of allowed actors. The unit tests check it against the migration's CHECK and against
 # every actor the code uses, so code, model and database cannot drift apart silently.
 ALLOWED_AUDIT_ACTORS: frozenset[str] = frozenset(actor.value for actor in AuditActor)
@@ -188,7 +195,7 @@ class ApprovalRecord(Base):
     status: Mapped[ApprovalStatus] = mapped_column(_enum(ApprovalStatus, "approval_status"))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    decided_by: Mapped[str | None] = mapped_column(String(60))  # the X-Ops-User label
+    decided_by: Mapped[str | None] = mapped_column(String(60))  # the operator's username (set by the server from the sign-in)
     note: Mapped[str | None] = mapped_column(Text)
     # Written by code (see actions/proposals.py): codes, ids, amounts and dates only.
     case_summary: Mapped[str | None] = mapped_column(Text)
@@ -219,6 +226,39 @@ class AuditLogRecord(Base):
     session_id: Mapped[str | None] = mapped_column(String(64))
     turn_id: Mapped[str | None] = mapped_column(String(64))
     customer_id: Mapped[int | None] = mapped_column(Integer)  # no FK on purpose
+
+
+# ---------- Operator accounts (per-person ops login) ----------
+
+
+class OperatorRecord(Base):
+    """One person who may sign in to the ops console. The password is only stored as a scrypt hash."""
+
+    __tablename__ = "operators"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(60), unique=True)  # stored lower-case
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[OperatorRole] = mapped_column(_enum(OperatorRole, "operator_role"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)  # wrong passwords since the last good login
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OperatorSessionRecord(Base):
+    """A sign-in. Only the SHA-256 of the token is stored, so a database leak gives no usable token."""
+
+    __tablename__ = "operator_sessions"
+    __table_args__ = (Index("ix_operator_sessions_operator_id", "operator_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    operator_id: Mapped[int] = mapped_column(ForeignKey("agent.operators.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # ---------- M7-1 LLM Ops measurements ----------

@@ -18,11 +18,11 @@ from chromadb.config import Settings
 from rank_bm25 import BM25Okapi
 
 from .chunker import Chunk
+from .search_mode import SEARCH_MODES  # allowed values for PolicyRetriever.search(mode=...)
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 RRF_K = 60  # damping constant in the RRF formula
 CANDIDATES = 10  # how many results each search contributes before merging
-SEARCH_MODES = ("vector", "hybrid")  # allowed values for PolicyRetriever.search(mode=...)
 
 
 class Embedder(Protocol):
@@ -207,11 +207,12 @@ class PolicyRetriever:
         """Return the top k chunks for a query, best first.
 
         mode="vector" (the default) returns the vector search order; bm25_rank is
-        None and the score is 1 / (RRF_K + vector rank). mode="hybrid" merges the
-        vector and BM25 rankings with weighted rank fusion.
+        None and the score is 1 / (RRF_K + vector rank). mode="bm25" returns the
+        word-match order only (vector_rank is None; no embedding is computed).
+        mode="hybrid" merges the vector and BM25 rankings with weighted rank fusion.
 
         Raises ValueError for an empty or whitespace-only query, k below 1, or a
-        mode other than "vector" or "hybrid".
+        mode other than "vector", "bm25" or "hybrid".
         """
         _require_query(query)
         if k < 1:
@@ -219,11 +220,16 @@ class PolicyRetriever:
         if mode not in SEARCH_MODES:
             raise ValueError(f"mode must be one of {SEARCH_MODES}, not {mode!r}")
 
-        vector_ids = self.vector_ranking(query)
-        if mode == "hybrid":
+        if mode == "bm25":
+            vector_ids = []
+            bm25_ids = self.bm25_ranking(query)
+            merged = rrf_merge([bm25_ids])
+        elif mode == "hybrid":
+            vector_ids = self.vector_ranking(query)
             bm25_ids = self.bm25_ranking(query)
             merged = rrf_merge([vector_ids, bm25_ids], weights=self._weights)
         else:
+            vector_ids = self.vector_ranking(query)
             bm25_ids = []
             merged = rrf_merge([vector_ids])
         results: list[RetrievedChunk] = []

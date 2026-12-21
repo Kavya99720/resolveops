@@ -266,14 +266,16 @@ DEFAULT_DEMO_CUSTOMER_IDS = frozenset({1, 2, 3})  # the seeded demo customers
 class ApiSettings:
     """Settings of the Agent API (M5-7).
 
-    ops_api_key is the demo-grade shared secret for the ops endpoints. Empty means ops is
-    switched off (the endpoints answer 503). It is hidden from repr() and never logged.
+    The ops console uses per-person operator accounts (see services/agent/auth). The three
+    ops_* numbers below are the sign-in rules; the defaults are what the app uses.
     """
 
-    ops_api_key: str = field(repr=False)
     cors_origin: str = DEFAULT_CORS_ORIGIN
     demo_customer_ids: frozenset[int] = DEFAULT_DEMO_CUSTOMER_IDS
     trace_enabled: bool = True  # AGENT_TRACE_ENABLED: False makes every reply carry trace=null
+    ops_session_ttl_s: int = 8 * 3600  # an operator sign-in lasts this long, then must be repeated
+    ops_max_failed_logins: int = 5  # wrong passwords in a row before the account is locked
+    ops_lockout_s: int = 15 * 60  # how long a locked account stays locked
 
 
 _FALSE_FLAGS = frozenset({"0", "false", "off", "no"})
@@ -291,10 +293,9 @@ def parse_trace_flag(raw: str) -> bool:
 
 
 def load_api_settings() -> ApiSettings:
-    """Read OPS_API_KEY, AGENT_CORS_ORIGIN, DEMO_CUSTOMER_IDS and AGENT_TRACE_ENABLED from the environment.
+    """Read AGENT_CORS_ORIGIN, DEMO_CUSTOMER_IDS and AGENT_TRACE_ENABLED from the environment.
 
-    OPS_API_KEY is optional here (no key: ops answers 503). Raises RuntimeError, without
-    printing any value, for a bad AGENT_CORS_ORIGIN or DEMO_CUSTOMER_IDS.
+    Raises RuntimeError, without printing any value, for a bad AGENT_CORS_ORIGIN or DEMO_CUSTOMER_IDS.
     """
     load_dotenv()
     origin = os.getenv("AGENT_CORS_ORIGIN", "").strip().rstrip("/") or DEFAULT_CORS_ORIGIN
@@ -308,7 +309,6 @@ def load_api_settings() -> ApiSettings:
             raise RuntimeError("DEMO_CUSTOMER_IDS must be positive whole numbers, comma separated.")
         ids = frozenset(int(part) for part in parts)
     return ApiSettings(
-        ops_api_key=os.getenv("OPS_API_KEY", ""),
         cors_origin=origin,
         demo_customer_ids=ids,
         trace_enabled=parse_trace_flag(os.getenv("AGENT_TRACE_ENABLED", "")),

@@ -5,7 +5,7 @@ export type ApiErrorKind =
   | "rate_limited" // 429: too many requests (the server side arrives in a later step)
   | "network" // the request never got an answer
   | "timeout" // no answer in time
-  | "unauthorized" // 401 or 403: missing or wrong ops key
+  | "unauthorized" // 401 or 403: not signed in, wrong sign-in, or the sign-in has ended
   | "unavailable" // 503: ops switched off, or a backend system is down
   | "not_found" // 404
   | "invalid" // 400 or 422
@@ -17,7 +17,7 @@ export const ERROR_MESSAGES: Record<ApiErrorKind, string> = {
   rate_limited: "Too many requests right now. Please wait a little and try again.",
   network: "Can't reach the server. Check your connection and try again.",
   timeout: "The server took too long to answer. Please try again.",
-  unauthorized: "The operator key was not accepted.",
+  unauthorized: "Your sign-in was not accepted or has ended.",
   unavailable: "This service is not available right now. Please try again later.",
   not_found: "That item was not found.",
   invalid: "That request was not valid.",

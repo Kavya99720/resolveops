@@ -6,6 +6,7 @@ import type {
   ApprovalSummary,
   DecisionResult,
   MessageReply,
+  OperatorRole,
   OpsAuth,
   OrderRow,
   Session,
@@ -30,6 +31,15 @@ export interface ApiClient {
   getApproval(auth: OpsAuth, approvalId: number): Promise<ApprovalDetail>;
   approve(auth: OpsAuth, approvalId: number, note?: string): Promise<DecisionResult>;
   deny(auth: OpsAuth, approvalId: number, note?: string): Promise<DecisionResult>;
+  login(username: string, password: string): Promise<OpsAuth>;
+  logout(auth: OpsAuth): Promise<void>;
+}
+
+interface LoginReply {
+  token: string;
+  username: string;
+  role: OperatorRole;
+  expires_at: string;
 }
 
 interface RequestOptions {
@@ -43,8 +53,8 @@ function isAbort(error: unknown): boolean {
 }
 
 /**
- * Build the API client. It has no state: the ops key and user are passed in on every ops call,
- * sent only as headers, and never stored (no localStorage, no Vite variable, no log).
+ * Build the API client. It has no state: the operator's session token is passed in on every ops call,
+ * sent only as an Authorization header, and never stored (no localStorage, no cookie, no Vite variable, no log).
  * The customer id is sent once, to create the session; messages carry only the text.
  */
 export function createApiClient(options: ClientOptions = {}): ApiClient {
@@ -57,9 +67,8 @@ export function createApiClient(options: ClientOptions = {}): ApiClient {
     const headers: Record<string, string> = {};
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     if (opts.auth) {
-      if (!opts.auth.key || !opts.auth.user) throw new ApiError("unauthorized"); // nothing is sent
-      headers["X-Ops-Key"] = opts.auth.key;
-      headers["X-Ops-User"] = opts.auth.user;
+      if (!opts.auth.token) throw new ApiError("unauthorized"); // nothing is sent
+      headers["Authorization"] = `Bearer ${opts.auth.token}`;
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
@@ -79,6 +88,7 @@ export function createApiClient(options: ClientOptions = {}): ApiClient {
         const retryAfter = response.status === 429 ? parseRetryAfter(response.headers.get("Retry-After")) : null;
         throw new ApiError(kindForStatus(response.status), response.status, retryAfter);
       }
+      if (response.status === 204) return undefined as T; // sign-out answers with no body
       try {
         return (await response.json()) as T;
       } catch (error) {
@@ -123,6 +133,16 @@ export function createApiClient(options: ClientOptions = {}): ApiClient {
         body: decisionBody(note),
         timeoutMs: defaultTimeout,
       }),
+
+    login: async (username, password) => {
+      const reply = await request<LoginReply>("POST", "/api/ops/auth/login", {
+        body: { username, password },
+        timeoutMs: defaultTimeout,
+      });
+      return { token: reply.token, user: reply.username, role: reply.role, expiresAt: reply.expires_at };
+    },
+
+    logout: (auth) => request<void>("POST", "/api/ops/auth/logout", { auth, timeoutMs: defaultTimeout }),
 
     deny: (auth, approvalId, note) =>
       request<DecisionResult>("POST", `/api/ops/approvals/${approvalId}/deny`, {

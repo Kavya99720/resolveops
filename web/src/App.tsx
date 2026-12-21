@@ -27,7 +27,7 @@ export default function App({ client: injected }: AppProps) {
   const client = useMemo(() => injected ?? createApiClient(), [injected]);
   const [tab, setTab] = useState<TabId>("customer");
   const [session, setSession] = useState<ActiveSession | null>(null);
-  // The operator's name and key live here, in memory only, so changing tabs does not sign them out.
+  // The operator's sign-in (token, username, role) lives here, in memory only, so changing tabs does not sign them out.
   const [opsAuth, setOpsAuth] = useState<OpsAuth | null>(null);
   const [opsNotice, setOpsNotice] = useState<string | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({ customer: null, ops: null });
@@ -104,6 +104,8 @@ export default function App({ client: injected }: AppProps) {
                 setOpsAuth(auth);
               }}
               onSignOut={() => {
+                // Tell the server too, so the token stops working; a failure here changes nothing.
+                if (opsAuth) void client.logout(opsAuth).catch(() => undefined);
                 setOpsAuth(null);
                 setOpsNotice(null);
               }}

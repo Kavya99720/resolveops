@@ -8,7 +8,7 @@ import { loadDetail, loadQueue, signIn, submitDecision } from "./opsActions";
 import type { OpsClient } from "./opsActions";
 import type { OpsAction } from "./opsState";
 
-const AUTH: OpsAuth = { key: KEY, user: "priya" };
+const AUTH: OpsAuth = { token: KEY, user: "priya", role: "approver", expiresAt: "2026-12-20T20:00:00Z" };
 
 function makeClient(overrides: Partial<OpsClient> = {}) {
   const calls: string[] = [];
@@ -28,6 +28,13 @@ function makeClient(overrides: Partial<OpsClient> = {}) {
     deny: async (_auth, id, note) => {
       calls.push(`deny:${id}:${note ?? ""}`);
       return decisionResult({ approval_status: "REJECTED", action_status: "REJECTED" });
+    },
+    login: async (username, password) => {
+      calls.push(`login:${username}:${password === "" ? "" : "pw"}`);
+      return AUTH;
+    },
+    logout: async () => {
+      calls.push("logout");
     },
     ...overrides,
   };
@@ -124,42 +131,43 @@ describe("submitDecision", () => {
 });
 
 describe("signIn", () => {
-  it("rejects a bad name or an empty key without calling the server", async () => {
+  it("rejects a bad username or an empty password without calling the server", async () => {
     const { client, calls } = makeClient();
     expect((await signIn(client, "", KEY)).ok).toBe(false);
+    expect((await signIn(client, "ab", KEY)).ok).toBe(false);
     expect((await signIn(client, "bad<name>", KEY)).ok).toBe(false);
-    const noKey = await signIn(client, "priya", "");
-    expect(noKey).toEqual({ ok: false, message: "Enter the operator key." });
+    const noPassword = await signIn(client, "priya", "");
+    expect(noPassword).toEqual({ ok: false, message: "Enter your password." });
     expect(calls).toEqual([]);
   });
 
-  it("proves the key with one small list call and returns the trimmed name", async () => {
+  it("logs in with the trimmed username and returns what the server reported", async () => {
     const { client, calls } = makeClient();
     const result = await signIn(client, "  priya  ", KEY);
-    expect(result).toEqual({ ok: true, auth: { key: KEY, user: "priya" } });
-    expect(calls).toEqual(["list:pending:1"]);
+    expect(result).toEqual({ ok: true, auth: AUTH });
+    expect(calls).toEqual(["login:priya:pw"]);
   });
 
-  it("says the key was not accepted on a 401", async () => {
-    const { client } = makeClient({ listApprovals: failing(new ApiError("unauthorized", 401)) });
+  it("gives one sentence for every refusal (wrong password, unknown user, locked)", async () => {
+    const { client } = makeClient({ login: failing(new ApiError("unauthorized", 401)) });
     expect(await signIn(client, "priya", KEY)).toEqual({ ok: false, message: AUTH_LOST_NOTICE });
   });
 
-  it("says the operator console is not configured on a 503", async () => {
-    const { client } = makeClient({ listApprovals: failing(new ApiError("unavailable", 503)) });
+  it("says the console is not available on a 503", async () => {
+    const { client } = makeClient({ login: failing(new ApiError("unavailable", 503)) });
     expect(await signIn(client, "priya", KEY)).toEqual({ ok: false, message: NOT_CONFIGURED });
   });
 
-  it("never puts the key into the failure message", async () => {
+  it("never puts the password into the failure message", async () => {
     for (const error of [new ApiError("network"), new ApiError("server", 500), new Error(KEY)]) {
-      const { client } = makeClient({ listApprovals: failing(error) });
+      const { client } = makeClient({ login: failing(error) });
       const result = await signIn(client, "priya", KEY);
       expect(JSON.stringify(result)).not.toContain(KEY);
     }
   });
 });
 
-describe("the key and the real client", () => {
+describe("the token and the real client", () => {
   function recordingClient(status: number) {
     const urls: string[] = [];
     const headers: Array<Record<string, string>> = [];
@@ -174,22 +182,27 @@ describe("the key and the real client", () => {
     return { client, urls, headers };
   }
 
-  it("sends the key and the name only as headers, never in the URL", async () => {
+  it("sends the token only as a Bearer header, never in the URL", async () => {
     const { client, urls, headers } = recordingClient(200);
-    await signIn(client, "priya", KEY);
     await loadQueue(client, AUTH, "pending", 1, makeCallbacks().callbacks);
     await submitDecision(client, AUTH, 12, "deny", "note", makeCallbacks().callbacks);
-    expect(urls.length).toBe(3);
+    expect(urls.length).toBe(2);
     for (const url of urls) expect(url).not.toContain(KEY);
-    for (const sent of headers) {
-      expect(sent["X-Ops-Key"]).toBe(KEY);
-      expect(sent["X-Ops-User"]).toBe("priya");
-    }
+    for (const sent of headers) expect(sent["Authorization"]).toBe(`Bearer ${KEY}`);
   });
 
-  it("turns a real 503 into the not-configured message, and a real 401 into the sign-in notice", async () => {
-    expect(await signIn(recordingClient(503).client, "priya", KEY)).toEqual({ ok: false, message: NOT_CONFIGURED });
-    expect(await signIn(recordingClient(401).client, "priya", KEY)).toEqual({ ok: false, message: AUTH_LOST_NOTICE });
-    expect(await signIn(recordingClient(403).client, "priya", KEY)).toEqual({ ok: false, message: AUTH_LOST_NOTICE });
+  it("turns a real 503 into the not-available message, and a real 401 or 403 into the sign-in notice", async () => {
+    expect(await signIn(recordingClient(503).client, "priya", "pw-123456789")).toEqual({
+      ok: false,
+      message: NOT_CONFIGURED,
+    });
+    expect(await signIn(recordingClient(401).client, "priya", "pw-123456789")).toEqual({
+      ok: false,
+      message: AUTH_LOST_NOTICE,
+    });
+    expect(await signIn(recordingClient(403).client, "priya", "pw-123456789")).toEqual({
+      ok: false,
+      message: AUTH_LOST_NOTICE,
+    });
   });
 });

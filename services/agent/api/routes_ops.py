@@ -1,6 +1,6 @@
 """Ops endpoints: list and read approvals, approve, deny, and the audit log.
 
-Every route needs the ops key (see deps.py: demo-grade, NOT production). The API never writes to
+Every route needs a signed-in operator (see deps.py); approve and deny need the approver role. The API never writes to
 Commerce or the database itself: approve and deny call ActionService.approve / reject, which decide,
 store and (after the decision is committed) execute. The routes only read, and translate results
 into fixed status codes and messages. No exception text is ever returned.
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from services.agent.actions.outcome import ActionOutcome, OutcomeKind
 from services.agent.actions.service import BLOCKED_PREFIX
-from services.agent.api.deps import OpsDb, OpsService, OpsUserDep, require_ops
+from services.agent.api.deps import ApproverDep, OpsDb, OpsService, require_ops
 from services.agent.api.schemas import (
     ApprovalDetailOut,
     ApprovalSummaryOut,
@@ -109,27 +109,27 @@ def get_approval(approval_id: int, db: OpsDb) -> ApprovalDetailOut:
 @router.post("/approvals/{approval_id}/approve", response_model=DecisionOut)
 def approve(
     approval_id: int,
-    user: OpsUserDep,
+    user: ApproverDep,
     db: OpsDb,
     service: OpsService,
     body: DecisionIn | None = None,
 ) -> DecisionOut:
     """Approve through ActionService: fresh checks, then execution. A hard rule blocks it."""
     note = body.note if body else None
-    return _decide(db, approval_id, lambda: service.approve(db, approval_id, user.label, note))
+    return _decide(db, approval_id, lambda: service.approve(db, approval_id, user.username, note))
 
 
 @router.post("/approvals/{approval_id}/deny", response_model=DecisionOut)
 def deny(
     approval_id: int,
-    user: OpsUserDep,
+    user: ApproverDep,
     db: OpsDb,
     service: OpsService,
     body: DecisionIn | None = None,
 ) -> DecisionOut:
     """Deny through ActionService.reject. No Commerce call."""
     note = body.note if body else None
-    return _decide(db, approval_id, lambda: service.reject(db, approval_id, user.label, note))
+    return _decide(db, approval_id, lambda: service.reject(db, approval_id, user.username, note))
 
 
 @router.get("/audit", response_model=list[AuditEntryOut])

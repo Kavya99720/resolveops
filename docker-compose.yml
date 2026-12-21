@@ -64,7 +64,7 @@ services:
   agent:
     build: .
     command: ["uvicorn", "services.agent.api.app:app", "--host", "0.0.0.0", "--port", "8002"]
-    # .env supplies the LLM keys and OPS_API_KEY. The values in "environment" below win over it.
+    # .env supplies the LLM keys. Operator accounts live in the database (scripts/create_operator.py). The values in "environment" below win over it.
     env_file: .env
     environment: *python-env
     ports:

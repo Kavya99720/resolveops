@@ -152,7 +152,7 @@ Scenarios (about 41). Status: the shipped set is 41 scenarios in evals/agent/sce
 Groq and Gemini are the LLM providers in use. Ollama was planned and is not wired. Design for rate limits: a client-side limiter, retries with exponential backoff, response caching for repeated eval runs. Free tiers may use prompts for training, so only fictional data is ever sent. Check each provider's current limits and terms when creating keys.
 
 ## 11. Injection and abuse detector (planned)
-Status: PLANNED (milestone M7b). Nothing in this section is built or measured.
+Status: PARTLY BUILT. A rule-based, flag-and-log-only detector exists (`services/agent/graph/injection.py`, see ARCHITECTURE.md); on the held-out set (44 cases, written by one author) precision is 95% and recall is 81%, with 1 false positive; the tuning results are optimistic because the rules were written against them (see EVAL_RESULTS.md). The trained detector, the abuse classes and any action taken on a flag (ignore the text, warn the model, route to approval) are planned (milestone M7b) and NOT built.
 
 **Purpose.** Spot prompt-injection and abusive text, so the system can treat it with care. It is an extra signal on top of the existing defences (untrusted-data prompts, the ownership gate, the Action Gateway), not a replacement for them.
 

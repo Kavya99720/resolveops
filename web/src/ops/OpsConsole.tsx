@@ -94,7 +94,7 @@ export function OpsConsole({ client, auth, onSignOut, onAuthLost }: OpsConsolePr
     <div className="ops">
       <div className="ops-bar">
         <span className="ops-bar-title">{`Operator console · approval queue${waitingCount}`}</span>
-        <span className="ops-bar-user">{`Signed in as operator: ${auth.user}`}</span>
+        <span className="ops-bar-user">{`Signed in as operator: ${auth.user} (${auth.role})`}</span>
         <button type="button" className="btn-secondary btn-small" onClick={onSignOut}>
           Sign out
         </button>
@@ -141,6 +141,7 @@ export function OpsConsole({ client, auth, onSignOut, onAuthLost }: OpsConsolePr
                 decision={state.decision}
                 note={state.note}
                 operator={auth.user}
+                canDecide={auth.role === "approver"}
                 onNote={(text) => dispatch({ type: "note", text })}
                 onAskApprove={() => dispatch({ type: "askApprove" })}
                 onCancel={() => dispatch({ type: "cancelConfirm" })}

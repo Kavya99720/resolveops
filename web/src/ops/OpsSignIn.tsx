@@ -12,16 +12,16 @@ export interface OpsSignInProps {
 }
 
 /**
- * The operator sign-in form. The key is typed into a password field, passed on once as a header
- * by the client, and the field is emptied straight after. The key is never shown again.
+ * The operator sign-in form. The password is typed into a password field, sent once in the login request,
+ * and the field is emptied straight after. It is never shown again.
  */
 export function OpsSignIn({ client, notice, onSignedIn }: OpsSignInProps) {
   const [name, setName] = useState("");
-  const [key, setKey] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const keyRef = useRef<HTMLInputElement | null>(null);
+  const passwordRef = useRef<HTMLInputElement | null>(null);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,15 +29,15 @@ export function OpsSignIn({ client, notice, onSignedIn }: OpsSignInProps) {
     inFlight.current = true;
     setBusy(true);
     setError(null);
-    const result = await signIn(client, name, key);
+    const result = await signIn(client, name, password);
     inFlight.current = false;
     setBusy(false);
-    setKey(""); // the key is not kept in the form, whatever the result
+    setPassword(""); // the password is not kept in the form, whatever the result
     if (result.ok) {
       onSignedIn(result.auth);
     } else {
       setError(result.message);
-      keyRef.current?.focus();
+      passwordRef.current?.focus();
     }
   }
 
@@ -45,32 +45,33 @@ export function OpsSignIn({ client, notice, onSignedIn }: OpsSignInProps) {
     <form className="ops-signin" onSubmit={onSubmit} aria-labelledby="ops-signin-title">
       <h1 id="ops-signin-title">Operator sign-in</h1>
       <p className="ops-note">
-        Review and decide requests that need a person. Your name is written into the audit log. The key stays in this
-        tab's memory only and is cleared when you sign out.
+        Review and decide requests that need a person. Your username is written into the audit log. Your sign-in stays
+        in this tab's memory only, ends after a while, and is cleared when you sign out.
       </p>
       {notice ? (
         <p className="ops-error" role="status">
           {notice}
         </p>
       ) : null}
-      <label htmlFor="ops-name">Operator name</label>
+      <label htmlFor="ops-name">Username</label>
       <input
         id="ops-name"
         type="text"
         value={name}
         onChange={(event) => setName(event.target.value)}
         maxLength={60}
-        autoComplete="off"
+        autoComplete="username"
         spellCheck={false}
         disabled={busy}
       />
-      <label htmlFor="ops-key">Operator key</label>
+      <label htmlFor="ops-password">Password</label>
       <input
-        id="ops-key"
-        ref={keyRef}
+        id="ops-password"
+        ref={passwordRef}
         type="password"
-        value={key}
-        onChange={(event) => setKey(event.target.value)}
+        value={password}
+        onChange={(event) => setPassword(event.target.value)}
+        maxLength={200}
         autoComplete="off"
         spellCheck={false}
         disabled={busy}
